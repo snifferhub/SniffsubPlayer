@@ -12,13 +12,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?
     ) -> UIInterfaceOrientationMask {
-        OrientationState.shared.mask
+        UIDevice.current.userInterfaceIdiom == .pad ? .all : OrientationState.shared.mask
     }
 }
 
 @MainActor
 enum OrientationManager {
     static func lock(_ mask: UIInterfaceOrientationMask, preferred: UIInterfaceOrientation? = nil) {
+        guard UIDevice.current.userInterfaceIdiom != .pad else { return }
         OrientationState.shared.mask = mask
         guard let preferred else {
             refreshSupportedOrientations()
@@ -39,6 +40,7 @@ enum OrientationManager {
     }
 
     static func unlock() {
+        guard UIDevice.current.userInterfaceIdiom != .pad else { return }
         OrientationState.shared.mask = [.portrait, .landscapeLeft, .landscapeRight]
         refreshSupportedOrientations()
     }
