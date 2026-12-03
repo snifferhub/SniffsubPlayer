@@ -61,7 +61,6 @@ private struct NativeBrowserView: UIViewControllerRepresentable {
 
 struct AppleBrowserScreen: View {
     @ObservedObject var model: AppleBrowserModel
-    let onOpenSettings: () -> Void
     let onOpenCandidate: (ComposeApp.MediaCandidate) -> Void
     @State private var address = ""
     @State private var sheet: BrowserSheet?
@@ -73,31 +72,28 @@ struct AppleBrowserScreen: View {
         var id: String { rawValue }
     }
 
-    private var hlsCandidates: [ComposeApp.MediaCandidate] {
-        model.state.candidates.filter { $0.kind == .hls }
-    }
-
-    private var otherCandidates: [ComposeApp.MediaCandidate] {
-        model.state.candidates.filter { $0.kind != .hls }
-    }
-
     var body: some View {
         NavigationStack {
-            ZStack {
-                NativeBrowserView(host: model.host)
-                if model.currentURL.isEmpty { startPage }
+            VStack(spacing: 0) {
+                addressBar
+                ZStack {
+                    NativeBrowserView(host: model.host)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                    if model.currentURL.isEmpty { startPage }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(uiColor: .systemBackground))
-            .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .bottom, spacing: 0) { browserDock }
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { browserToolbar }
             .overlay(alignment: .top) {
                 if let message = model.state.transientMessage {
                     Text(message)
                         .font(.callout)
                         .padding(.horizontal, 16).padding(.vertical, 10)
                         .background(.regularMaterial, in: Capsule())
-                        .padding(.top, 12)
+                        .padding(.top, 68)
                         .allowsHitTesting(false)
                         .task(id: model.state.transientMessageRevision) {
                             do { try await Task.sleep(nanoseconds: 2_000_000_000) }
@@ -112,7 +108,7 @@ struct AppleBrowserScreen: View {
                 if !addressFocused { address = value }
             }
             .onChange(of: addressFocused) { focused in
-                if !focused { address = model.currentURL }
+                if focused { address = model.currentURL }
             }
             .sheet(item: $sheet) { destination in
                 switch destination {
@@ -140,88 +136,11 @@ struct AppleBrowserScreen: View {
         }
     }
 
-    private var browserDock: some View {
-        Group {
-            if #available(iOS 26.0, *) {
-                GlassEffectContainer(spacing: 6) { dockControls }
-            } else {
-                dockControls
-            }
-        }
-        .font(.system(size: 17, weight: .medium))
-        .buttonStyle(.plain)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: 820)
-        .frame(maxWidth: .infinity)
-        .background {
-            LinearGradient(
-                colors: [Color(uiColor: .systemBackground).opacity(0), Color(uiColor: .systemBackground).opacity(0.94)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea(edges: .bottom)
-        }
-    }
-
-    private var dockControls: some View {
-        HStack(spacing: 8) {
-            if !addressFocused {
-                Button {
-                    model.host.goBack()
-                } label: {
-                    Image(systemName: "chevron.backward")
-                        .frame(width: 44, height: 50)
-                }
-                .disabled(!model.state.canGoBack)
-                .accessibilityLabel("后退")
-                .modifier(BrowserChrome())
-            }
-
-            addressBar
-                .frame(maxWidth: .infinity)
-                .layoutPriority(1)
-
-            if addressFocused {
-                Button {
-                    addressFocused = false
-                } label: {
-                    Image(systemName: "checkmark")
-                        .frame(width: 44, height: 50)
-                }
-                .accessibilityLabel("结束编辑")
-                .modifier(BrowserChrome())
-            } else {
-                browserMenu
-                    .modifier(BrowserChrome())
-                Button(action: findVideo) {
-                    ZStack(alignment: .topTrailing) {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 19, weight: .semibold))
-                            .frame(width: 50, height: 50)
-                        if !hlsCandidates.isEmpty {
-                            Text("\(hlsCandidates.count)")
-                                .font(.system(size: 10, weight: .bold, design: .rounded))
-                                .padding(4)
-                                .background(.white, in: Circle())
-                                .foregroundStyle(Color.accentColor)
-                                .offset(x: 3, y: -3)
-                        }
-                    }
-                    .foregroundStyle(.white)
-                    .background(Color.accentColor, in: Circle())
-                }
-                .disabled(model.state.loading)
-                .opacity(model.state.loading ? 0.45 : 1)
-                .accessibilityLabel(model.currentURL.isEmpty ? "打开视频链接" : "查找网页视频")
-                .accessibilityValue("\(hlsCandidates.count) 个 m3u8 视频")
-            }
-        }
-    }
-
     private var addressBar: some View {
-        HStack(spacing: 0) {
-            if addressFocused {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
                 TextField("搜索或输入网址", text: $address)
                     .keyboardType(.webSearch)
                     .textContentType(.URL)
@@ -230,219 +149,148 @@ struct AppleBrowserScreen: View {
                     .submitLabel(.go)
                     .focused($addressFocused)
                     .onSubmit(submitAddress)
-                    .accessibilityLabel("网址、m3u8 链接或搜索关键词")
-                    .padding(.leading, 16)
-                Button { address = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
+                    .accessibilityLabel("网址或搜索关键词")
+                if addressFocused && !address.isEmpty {
+                    Button { address = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 50)
-                }
-                .accessibilityLabel("清空地址")
-            } else {
-                Button(action: focusAddress) {
-                    Text(model.currentURL.isEmpty ? "网址或 m3u8" : AddressNormalizerKt.addressDisplayText(url: model.currentURL))
-                        .font(.subheadline)
-                        .foregroundStyle(model.currentURL.isEmpty ? .secondary : .primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .padding(.leading, 12)
-                        .padding(.trailing, model.currentURL.isEmpty ? 12 : 0)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("编辑网址")
-                .accessibilityValue(model.currentURL)
-                if !model.currentURL.isEmpty {
+                        .accessibilityLabel("清空地址")
+                } else if !model.currentURL.isEmpty {
                     Button {
                         if model.state.loading { model.host.stopLoading() }
                         else { model.host.reload() }
                     } label: {
                         Image(systemName: model.state.loading ? "xmark" : "arrow.clockwise")
-                            .font(.system(size: 14, weight: .medium))
-                            .frame(width: 44, height: 50)
                     }
+                    .foregroundStyle(.primary)
                     .accessibilityLabel(model.state.loading ? "停止加载" : "重新加载")
                 }
             }
-        }
-        .modifier(BrowserChrome())
-        .overlay(alignment: .bottom) {
+            .padding(.horizontal, 12).padding(.vertical, 11)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 16).padding(.vertical, 8)
             if model.state.loading {
-                GeometryReader { geometry in
-                    Capsule()
-                        .fill(Color.accentColor)
-                        .frame(width: geometry.size.width * model.state.progress, height: 2)
-                }
-                .frame(height: 2)
-                .padding(.horizontal, 20)
-                .accessibilityLabel("网页加载进度")
-                .accessibilityValue("\(Int(model.state.progress * 100))%")
+                ProgressView(value: model.state.progress)
+                    .tint(.secondary)
+                    .accessibilityLabel("网页加载进度")
+            } else {
+                Divider()
             }
         }
+        .background(Color(uiColor: .systemGroupedBackground))
     }
 
-    private var browserMenu: some View {
-        Menu {
-            Button { model.host.goForward() } label: {
-                Label("前进", systemImage: "chevron.forward")
+    @ToolbarContentBuilder
+    private var browserToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .navigationBarLeading) {
+            Button { addressFocused = false; model.host.goBack() } label: {
+                Image(systemName: "chevron.backward")
+            }
+            .disabled(!model.state.canGoBack)
+            .accessibilityLabel("后退")
+            Button { addressFocused = false; model.host.goForward() } label: {
+                Image(systemName: "chevron.forward")
             }
             .disabled(!model.state.canGoForward)
-            Button { sheet = .tabs } label: {
-                Label("标签页（\(model.tabs.tabs.count)）", systemImage: "square.on.square")
-            }
-            Button { model.host.addTab() } label: {
-                Label("新建标签页", systemImage: "plus")
-            }
-            .disabled(model.tabs.tabs.count >= 12)
-            Divider()
-            Button { model.host.toggleBookmark() } label: {
-                Label(model.isBookmarked ? "取消收藏" : "收藏网页",
-                      systemImage: model.isBookmarked ? "bookmark.slash" : "bookmark")
-            }
-            .disabled(model.currentURL.isEmpty)
-            Button { sheet = .bookmarks } label: { Label("收藏夹", systemImage: "book") }
-            if let url = URL(string: model.currentURL), !model.currentURL.isEmpty {
-                ShareLink(item: url) { Label("分享网页", systemImage: "square.and.arrow.up") }
-            }
-            Divider()
-            Button(action: onOpenSettings) { Label("设置", systemImage: "gearshape") }
-        } label: {
-            Image(systemName: "ellipsis")
-                .frame(width: 44, height: 50)
+            .accessibilityLabel("前进")
         }
-        .accessibilityLabel("网页工具与设置")
+        ToolbarItemGroup(placement: .navigationBarTrailing) {
+            Button {
+                addressFocused = false
+                model.host.requestSniff()
+            } label: {
+                Image(systemName: "waveform.path")
+            }
+            .disabled(model.currentURL.isEmpty || model.state.loading)
+            .accessibilityLabel("嗅探媒体")
+            Button { addressFocused = false; sheet = .tabs } label: {
+                Image(systemName: "square.on.square")
+            }
+            .accessibilityLabel("标签页，\(model.tabs.tabs.count) 个")
+            Menu {
+                Button { model.host.toggleBookmark() } label: {
+                    Label(model.isBookmarked ? "取消收藏" : "收藏网页",
+                          systemImage: model.isBookmarked ? "bookmark.slash" : "bookmark")
+                }
+                .disabled(model.currentURL.isEmpty)
+                Button { sheet = .bookmarks } label: { Label("收藏夹", systemImage: "book") }
+                if let url = URL(string: model.currentURL), !model.currentURL.isEmpty {
+                    ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") }
+                }
+                Button { model.host.addTab() } label: { Label("新建标签页", systemImage: "plus") }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .accessibilityLabel("更多")
+        }
     }
 
     private var startPage: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
-                Text("播放器")
-                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                    .padding(.top, 24)
-
-                Button(action: focusAddress) {
-                    VStack(alignment: .leading, spacing: 40) {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 28, weight: .semibold))
-                            .frame(width: 72, height: 72)
-                            .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 24))
-                        HStack {
-                            Text("打开视频链接")
-                                .font(.title2.bold())
-                            Spacer()
-                            Image(systemName: "arrow.up.right")
-                                .font(.title3.weight(.semibold))
-                        }
-                    }
-                    .foregroundStyle(.white)
-                    .padding(28)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background {
-                        RoundedRectangle(cornerRadius: 30, style: .continuous)
-                            .fill(LinearGradient(
-                                colors: [Color(red: 0.12, green: 0.23, blue: 0.37), Color(red: 0.08, green: 0.12, blue: 0.22)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ))
-                    }
-                }
-                .buttonStyle(.plain)
-
-                if !model.preferences.bookmarks.isEmpty {
-                    VStack(alignment: .leading, spacing: 20) {
-                        HStack {
-                            Text("收藏夹").font(.title2.bold())
-                            Spacer()
-                            Button { sheet = .bookmarks } label: {
-                                Image(systemName: "chevron.right")
-                                    .frame(width: 44, height: 44)
-                            }
-                            .accessibilityLabel("管理收藏夹")
-                        }
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 84, maximum: 120))], alignment: .leading, spacing: 24) {
-                            ForEach(model.preferences.bookmarks, id: \.id) { bookmark in
-                                Button { model.host.loadAddress(address: bookmark.url) } label: {
-                                    VStack(spacing: 10) {
-                                        Text(String((URL(string: bookmark.url)?.host ?? bookmark.title).prefix(1)).uppercased())
-                                            .font(.system(.title, design: .rounded, weight: .semibold))
-                                            .foregroundStyle(Color.accentColor)
-                                            .frame(width: 60, height: 60)
-                                            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
-                                        Text(bookmark.title)
-                                            .font(.caption)
-                                            .lineLimit(2)
-                                            .frame(height: 34, alignment: .top)
-                                    }
-                                    .frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: 24) {
+                Text("收藏夹")
+                    .font(.largeTitle.bold())
+                    .foregroundStyle(.primary)
+                if model.preferences.bookmarks.isEmpty {
+                    Image(systemName: "book")
+                        .font(.system(size: 40, weight: .light))
+                        .foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity, minHeight: 160)
+                        .accessibilityLabel("暂无收藏")
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 160))], spacing: 24) {
+                        ForEach(model.preferences.bookmarks, id: \.id) { bookmark in
+                            Button { model.host.loadAddress(address: bookmark.url) } label: {
+                                VStack(spacing: 10) {
+                                    Image(systemName: "globe")
+                                        .font(.title2)
+                                        .frame(width: 60, height: 60)
+                                        .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14))
+                                    Text(bookmark.title).font(.subheadline).lineLimit(2)
                                 }
-                                .buttonStyle(.plain)
-                                .contextMenu {
-                                    Button(role: .destructive) { model.host.removeBookmark(id: bookmark.id) } label: {
-                                        Label("删除收藏", systemImage: "trash")
-                                    }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button(role: .destructive) { model.host.removeBookmark(id: bookmark.id) } label: {
+                                    Label("删除收藏", systemImage: "trash")
                                 }
                             }
                         }
                     }
                 }
             }
-            .frame(maxWidth: 720, alignment: .leading)
+            .frame(maxWidth: 820, alignment: .leading)
             .padding(24)
             .frame(maxWidth: .infinity)
         }
-        .scrollDismissesKeyboard(.interactively)
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(Color(uiColor: .systemBackground))
     }
 
     private var tabList: some View {
         NavigationStack {
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 145, maximum: 280))], spacing: 16) {
-                    ForEach(model.tabs.tabs, id: \.id) { tab in
-                        VStack(alignment: .leading, spacing: 0) {
-                            HStack {
-                                Image(systemName: tab.url.isEmpty ? "play.rectangle" : "globe")
-                                    .foregroundStyle(Color.accentColor)
-                                Spacer()
-                                Button { model.host.closeTab(id: tab.id) } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .frame(width: 44, height: 44)
-                                        .contentShape(Rectangle())
-                                }
-                                .accessibilityLabel("关闭\(tab.title.isEmpty ? "标签页" : tab.title)")
+            List {
+                ForEach(model.tabs.tabs, id: \.id) { tab in
+                    Button {
+                        model.host.selectTab(id: tab.id)
+                        sheet = nil
+                    } label: {
+                        HStack {
+                            Image(systemName: "globe").foregroundStyle(.secondary)
+                            Text(tab.title.isEmpty ? (tab.url.isEmpty ? "新标签页" : tab.url) : tab.title)
+                                .lineLimit(2).foregroundStyle(.primary)
+                            Spacer()
+                            if tab.id == model.tabs.selectedId {
+                                Image(systemName: "checkmark").accessibilityLabel("当前标签页")
                             }
-                            .padding(.leading, 16)
-                            Button {
-                                model.host.selectTab(id: tab.id)
-                                sheet = nil
-                            } label: {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Text(tab.title.isEmpty ? (tab.url.isEmpty ? "播放器" : tab.url) : tab.title)
-                                        .font(.headline)
-                                        .lineLimit(2)
-                                        .frame(maxWidth: .infinity, minHeight: 52, alignment: .topLeading)
-                                    Text(tab.url.isEmpty ? "新标签页" : AddressNormalizerKt.addressDisplayText(url: tab.url))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                                .padding(16)
-                                .contentShape(Rectangle())
-                            }
-                            .accessibilityAddTraits(tab.id == model.tabs.selectedId ? .isSelected : [])
                         }
-                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 22)
-                                .strokeBorder(tab.id == model.tabs.selectedId ? Color.accentColor : .clear, lineWidth: 2)
-                        }
+                        .padding(.vertical, 6)
                     }
                 }
-                .buttonStyle(.plain)
-                .padding(20)
+                .onDelete { offsets in
+                    let ids = offsets.map { model.tabs.tabs[$0].id }
+                    ids.forEach { model.host.closeTab(id: $0) }
+                }
             }
-            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("标签页")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -460,7 +308,7 @@ struct AppleBrowserScreen: View {
     private var candidatePresentation: some View {
         if #available(iOS 16.4, *) {
             candidateList
-                .presentationBackground(.regularMaterial)
+                .presentationBackground { Color.clear }
         } else {
             candidateList
         }
@@ -470,48 +318,36 @@ struct AppleBrowserScreen: View {
         NavigationStack {
             List {
                 if model.state.snifferEnabled {
-                    HStack(spacing: 12) { ProgressView(); Text("正在查找视频") }
+                    HStack { ProgressView(); Text("正在嗅探") }
                         .listRowBackground(Color.clear)
                 }
                 if model.state.candidates.isEmpty && !model.state.snifferEnabled {
-                    VStack(spacing: 16) {
-                        Image(systemName: "play.slash")
-                            .font(.system(size: 32, weight: .light))
-                            .foregroundStyle(.secondary)
-                        Text("未发现视频").font(.headline)
-                        Button("重新查找") { model.host.requestSniff() }
-                            .buttonStyle(.borderedProminent)
-                            .clipShape(Capsule())
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 28)
+                    Text("暂无媒体资源").foregroundStyle(.secondary)
                         .listRowBackground(Color.clear)
                 }
-                if !hlsCandidates.isEmpty {
-                    Section("m3u8") {
-                        ForEach(hlsCandidates, id: \.url) { candidate in
-                            candidateRow(candidate)
-                        }
-                    }
-                }
-                if !otherCandidates.isEmpty {
-                    Section {
-                        if hlsCandidates.isEmpty {
-                            ForEach(otherCandidates, id: \.url) { candidate in
-                                candidateRow(candidate)
-                            }
-                        } else {
-                            DisclosureGroup("其他资源（\(otherCandidates.count)）") {
-                                ForEach(otherCandidates, id: \.url) { candidate in
-                                    candidateRow(candidate)
-                                }
+                ForEach(model.state.candidates, id: \.url) { candidate in
+                    Button {
+                        pendingCandidate = candidate
+                        model.host.dismissCandidates()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "play.circle").font(.title2)
+                            VStack(alignment: .leading, spacing: 4) {
+                                MediaKindBadge(kind: candidate.kind)
+                                Text(candidate.url).font(.subheadline).lineLimit(3).foregroundStyle(.primary)
                             }
                         }
+                        .padding(.vertical, 4)
                     }
+                    .contextMenu {
+                        ShareLink(item: candidate.url) { Label("分享链接", systemImage: "square.and.arrow.up") }
+                    }
+                    .listRowBackground(Color.clear)
                 }
             }
             .scrollContentBackground(.hidden)
-            .navigationTitle("网页视频")
+            .background(Color.clear)
+            .navigationTitle("媒体资源")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
@@ -519,116 +355,18 @@ struct AppleBrowserScreen: View {
                     Button("完成") { model.host.dismissCandidates() }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button { model.host.requestSniff() } label: {
-                            Label("重新查找", systemImage: "arrow.clockwise")
-                        }
-                        .disabled(model.state.snifferEnabled || model.state.loading)
-                        Button(role: .destructive) { model.host.clearCandidates() } label: {
-                            Label("清空资源", systemImage: "trash")
-                        }
+                    Button("清空", role: .destructive) { model.host.clearCandidates() }
                         .disabled(model.state.candidates.isEmpty)
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                    .accessibilityLabel("视频资源操作")
                 }
             }
-        }
-    }
-
-    private func candidateRow(_ candidate: ComposeApp.MediaCandidate) -> some View {
-        Button {
-            pendingCandidate = candidate
-            model.host.dismissCandidates()
-        } label: {
-            HStack(spacing: 14) {
-                Image(systemName: "play.fill")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(candidate.kind == .hls ? .white : Color.accentColor)
-                    .frame(width: 48, height: 48)
-                    .background(candidate.kind == .hls ? Color.accentColor : Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 16))
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(candidate.kind == .hls && !model.state.title.isEmpty ? model.state.title : mediaName(candidate))
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                    Text(candidate.url)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                    MediaKindBadge(kind: candidate.kind)
-                }
-            }
-            .padding(.vertical, 8)
-        }
-        .accessibilityLabel("播放 \(mediaName(candidate))")
-        .contextMenu {
-            Button { UIPasteboard.general.string = candidate.url } label: {
-                Label("复制链接", systemImage: "doc.on.doc")
-            }
-            ShareLink(item: candidate.url) { Label("分享链接", systemImage: "square.and.arrow.up") }
-        }
-    }
-
-    private func mediaName(_ candidate: ComposeApp.MediaCandidate) -> String {
-        let name = URL(string: candidate.url)?.lastPathComponent ?? ""
-        return name.isEmpty ? candidate.kind.name : name
-    }
-
-    private func focusAddress() {
-        address = model.currentURL
-        addressFocused = true
-    }
-
-    private func findVideo() {
-        if model.currentURL.isEmpty {
-            focusAddress()
-        } else {
-            addressFocused = false
-            model.host.requestSniff()
         }
     }
 
     private func submitAddress() {
         let input = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return }
-        guard let normalized = AddressNormalizerKt.normalizeAddress(input: input) else {
-            model.errorMessage = "请输入有效网址"
-            return
-        }
+        model.host.loadAddress(address: input)
         addressFocused = false
-        let kind = MediaCandidateKt.classifyMedia(url: URL(string: normalized)?.path ?? "")
-        if kind == .hls || kind == .mp4 {
-            onOpenCandidate(ComposeApp.MediaCandidate(
-                url: normalized,
-                kind: kind,
-                source: "address",
-                pageUrl: model.currentURL,
-                referer: model.currentURL,
-                userAgent: model.preferences.userAgent,
-                detectedAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000)
-            ))
-        } else {
-            model.host.loadAddress(address: normalized)
-        }
-    }
-}
-
-private struct BrowserChrome: ViewModifier {
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.glassEffect(.regular, in: Capsule())
-        } else {
-            content
-                .background(.regularMaterial, in: Capsule())
-                .overlay {
-                    Capsule().strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
-                }
-                .shadow(color: .black.opacity(0.08), radius: 10, y: 3)
-        }
     }
 }
 
@@ -654,7 +392,7 @@ private struct MediaKindBadge: View {
     }
 
     var body: some View {
-        Text(kind == .hls ? "m3u8" : kind.name)
+        Text(kind.name)
             .font(.caption2.weight(.bold))
             .foregroundStyle(color)
             .padding(.horizontal, 7)
@@ -667,16 +405,11 @@ private struct MediaKindBadge: View {
 struct AppleSettingsScreen: View {
     @ObservedObject var model: AppleBrowserModel
     @ObservedObject var adBlockManager: AdBlockManager
-    var onDone: (() -> Void)? = nil
     let onOpenBookmark: (ComposeApp.Bookmark) -> Void
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("播放器") {
-                    ColorPicker("进度条颜色", selection: playerColor, supportsOpacity: false)
-                    Button("恢复默认颜色") { model.host.resetPlayerAccent() }
-                }
                 Section("浏览器") {
                     NavigationLink("User Agent") { userAgentSettings }
                     NavigationLink {
@@ -686,6 +419,10 @@ struct AppleSettingsScreen: View {
                         AppleAdBlockScreen(manager: adBlockManager)
                     } label: { Label("广告屏蔽", systemImage: "hand.raised") }
                 }
+                Section("播放器") {
+                    ColorPicker("进度条颜色", selection: playerColor, supportsOpacity: false)
+                    Button("恢复默认颜色") { model.host.resetPlayerAccent() }
+                }
                 Section("应用") {
                     NavigationLink {
                         AppleAboutScreen()
@@ -693,13 +430,6 @@ struct AppleSettingsScreen: View {
                 }
             }
             .navigationTitle("设置")
-            .toolbar {
-                if let onDone {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("完成", action: onDone)
-                    }
-                }
-            }
         }
     }
 
