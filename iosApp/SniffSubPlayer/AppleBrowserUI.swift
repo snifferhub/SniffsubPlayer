@@ -129,7 +129,7 @@ struct AppleBrowserScreen: View {
                     onOpenCandidate(candidate)
                 }
             }) {
-                candidateList
+                candidatePresentation
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
@@ -304,14 +304,26 @@ struct AppleBrowserScreen: View {
         }
     }
 
+    @ViewBuilder
+    private var candidatePresentation: some View {
+        if #available(iOS 16.4, *) {
+            candidateList
+                .presentationBackground { Color.clear }
+        } else {
+            candidateList
+        }
+    }
+
     private var candidateList: some View {
         NavigationStack {
             List {
                 if model.state.snifferEnabled {
                     HStack { ProgressView(); Text("正在嗅探") }
+                        .listRowBackground(Color.clear)
                 }
                 if model.state.candidates.isEmpty && !model.state.snifferEnabled {
                     Text("暂无媒体资源").foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
                 }
                 ForEach(model.state.candidates, id: \.url) { candidate in
                     Button {
@@ -330,10 +342,14 @@ struct AppleBrowserScreen: View {
                     .contextMenu {
                         ShareLink(item: candidate.url) { Label("分享链接", systemImage: "square.and.arrow.up") }
                     }
+                    .listRowBackground(Color.clear)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Color.clear)
             .navigationTitle("媒体资源")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("完成") { model.host.dismissCandidates() }
