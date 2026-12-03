@@ -1,0 +1,76 @@
+name: Deploy iOS OTA installation page
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ota-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Download latest OTA metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir metadata
+          TAG="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern ota.json --pattern SHA256SUMS.txt --dir metadata
+          python3 - "$TAG" <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          path = Path("metadata/ota.json")
+          metadata = json.loads(path.read_text())
+          assert metadata["tag"] == sys.argv[1], "Release tag mismatch"
+          assert metadata["repository"].lower() == os.environ["GITHUB_REPOSITORY"].lower(), "Repository mismatch"
+          expected = f"{hashlib.sha256(path.read_bytes()).hexdigest()}  ota.json"
+          assert expected in Path("metadata/SHA256SUMS.txt").read_text().splitlines(), "Checksum mismatch"
+          PY
+
+      - name: Generate installation page and versioned manifest
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          python3 .github/scripts/ota_site.py --metadata metadata/ota.json \
+            --site-url "$SITE_URL" --output site
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy installation page
+        id: deployment
+        uses: actions/deploy-pages@v4

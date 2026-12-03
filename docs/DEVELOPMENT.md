@@ -87,6 +87,33 @@ https://github.com/snifferhub/SniffSubPlayer-Releases/releases/latest/download/a
 源内容随发布更新，客户端何时发现新版由签名工具的源刷新和通知机制决定。签名有效期及续签也由用户所选工具和账号管理。
 
 
+### 本地 Ad Hoc OTA 测试发布
+
+Ad Hoc 测试包单独发布在主仓库 `snifferhub/SniffsubPlayer`。原有双端 CI 和 `SniffSubPlayer-Releases` 的未签名 IPA、Android APK、AltStore 源保持原流程。
+
+`iosApp/scripts/prepare_ota.py` 在本机下载正式 IPA、核对发布校验值、重签名并生成 OTA 附件。P12、密码和原始描述文件保留在仓库外，不配置 GitHub Secrets、不提交 Git；`.gitignore` 同时忽略签名材料和 IPA。临时私钥只传递给本地 OpenSSL 和临时钥匙串，结束时删除临时钥匙串及工作目录，不导入登录钥匙串。签名 IPA **必须内嵌描述文件与公开证书，其中含登记设备 UDID**；公开下载包可以提取这些信息，但不包含私钥。若不接受该公开范围，应使用专门的受控 HTTPS 分发服务。
+
+```sh
+python3 iosApp/scripts/prepare_ota.py \
+  --certificate "/仓库外/证书.p12" \
+  --profile "/仓库外/描述文件.mobileprovision" \
+  --output "/private/tmp/sniffsub-ota-v1.0.4"
+```
+
+默认交互输入密码，也可通过本机环境变量 `IOS_CERTIFICATE_PASSWORD` 提供，不将密码写进命令文件或版本管理。默认下载最新正式未签名 IPA，可用 `--source-tag v1.0.4` 固定版本，或用 `--ipa /绝对路径/未签名.ipa` 指定本地包。指定本地包时，由调用者确保它对应发布标签的源码和版本。
+
+描述文件必须是未过期的 Ad Hoc profile，包含目标设备，并授权对应 Bundle ID。默认保留 `com.snifferhub.SniffSubPlayer`；如果 profile 限定了其他 Bundle ID，脚本会拒绝，只有显式传入 `--bundle-id <profile允许的BundleID>` 才会改签。不同 Bundle ID / Team 的安装无法直接覆盖旧安装或继承其数据；测试版之后固定使用相同身份和递增构建号更新。不要用这份身份安装其他应用，否则可能互相覆盖。iPhone 和 iPad 都要各自登记，只有一个 UDID 的 profile 不能同时覆盖两台设备。
+
+输出目录必须位于仓库外且不存在，包含签名 IPA、`ota.json`、`SHA256SUMS.txt`、发布说明和可预览的 `site/`。默认仅生成本地文件，增加 `--publish` 才会创建主仓库草稿 Release、上传三个白名单附件并公开；仍需按仓库规则取得发布授权。使用已有 `v<version>` 源码标签，标题只显示版本号，拒绝覆盖已有 Release、降低构建号或改变已有 OTA 签名身份。发布失败留下的草稿需检查后单独处理。每次从新正式 IPA 重新运行即可，不需要在手机上自签。
+
+首次启用需要将 `.github/workflows/ios-ota-pages.yml` 和生成脚本提交到主分支，并在主仓库 Settings → Pages 将 Source 设为 GitHub Actions。Pages 的 `github-pages` 环境须允许版本标签触发部署。发布 Ad Hoc Release 后工作流只下载公开的元数据，生成 HTTPS 安装页和指向该版本 IPA 的 plist，不接触证书。首次使用的旧版本标签可能尚不包含新工作流，需单独授权并从主分支手动运行 Pages 工作流完成首次部署。
+
+只更新 OTA 发布设施、无需重新发布双端正式包时，提交消息加入 `[skip ci]`，避免推送触发 `android-build.yml`；之后单独运行 `ios-ota-pages.yml`。该标记只跳过 push / pull_request 事件，不会关闭原有正式发布工作流，也不影响手动 Pages 部署。
+
+默认安装地址为 `https://snifferhub.github.io/SniffsubPlayer/`，首次部署完成后生效。在设备 Safari 中打开，点击「安装 / 更新」并确认系统安装提示；后续版本使用同一页面覆盖更新。它不是静默更新，也不会替未登记设备注册。安装包及版本清单固定指向同一标签，避免更新页面时混装版本。自定义域名时用 `--site-url` 传入实际 Pages 地址。
+
+证书是否被吊销、设备是否可以安装及覆盖更新，仍以真机验证为准；本地签名校验不代表这些条件已验证。
+
 ## 构建与验证记录
 
 项目约定：不新增测试；原有测试文件保留，测试执行由维护者指定。Android 编译仅在 GitHub CI，iOS 可在本地或 CI 编译。CI 触发、Git 提交和推送须单独授权。

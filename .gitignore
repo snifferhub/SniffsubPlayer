@@ -1,6 +1,14 @@
 .DS_Store
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.mobileprovision
+*.keychain
+*.keychain-db
+*.ipa
+.ios-signing/
+ota-dist/
 *.xcuserstate
 xcuserdata/
 DerivedData/
