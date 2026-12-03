@@ -1,4 +1,4 @@
-"""Sign an existing device IPA locally and optionally publish an OTA release."""
+"""Sign an existing device IPA on macOS and optionally publish an OTA release."""
 
 import argparse
 from datetime import datetime, timezone
@@ -58,6 +58,8 @@ def download_ipa(repository: str, tag: str | None, directory: Path) -> Path:
     release = github(*arguments)
     if release["isDraft"] or release["isPrerelease"]:
         raise ValueError("Choose a published stable source release")
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", release["tagName"]):
+        raise ValueError("Choose a semantic source release tag")
     run("gh", "release", "download", release["tagName"], "--repo", repository,
         "--pattern", UNSIGNED_NAME, "--pattern", "SHA256SUMS.txt", "--dir", str(directory))
     ipa = directory / UNSIGNED_NAME
@@ -68,6 +70,14 @@ def download_ipa(repository: str, tag: str | None, directory: Path) -> Path:
             expected.append(fields[0])
     if expected != [digest(ipa)]:
         raise ValueError("The downloaded IPA does not match its release checksum")
+    with ZipFile(ipa) as archive:
+        plists = [name for name in archive.namelist()
+                  if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", name)]
+        if len(plists) != 1:
+            raise ValueError("Expected one app Info.plist")
+        info = plistlib.loads(archive.read(plists[0]))
+    if f"v{info['CFBundleShortVersionString']}" != release["tagName"]:
+        raise ValueError("The source release tag does not match the IPA version")
     return ipa
 
 
@@ -189,16 +199,43 @@ def sign(args: argparse.Namespace, ipa: Path, profile: dict, work: Path, passwor
     }
 
 
-def publish(args: argparse.Namespace, metadata: dict) -> None:
+def verify_existing_release(args: argparse.Namespace, metadata: dict, release: dict) -> None:
+    if release["draft"] or release["prerelease"]:
+        raise ValueError("An existing draft or prerelease requires manual review")
+    raw = run("gh", "release", "download", metadata["tag"], "--repo",
+              args.repository, "--pattern", "ota.json", "--output", "-")
+    previous = json.loads(raw)
+    for key in ("repository", "tag", "version", "build", "bundleIdentifier", "teamIdentifier"):
+        if previous.get(key) != metadata[key]:
+            raise ValueError(f"The existing OTA release has different {key}")
+    if datetime.fromisoformat(previous["expiresAt"]) <= datetime.now(timezone.utc):
+        raise ValueError("The existing signed release has expired; publish a new version")
+    assets = {asset["name"]: asset for asset in release["assets"]}
+    if set(assets) != {IPA_NAME, "ota.json", "SHA256SUMS.txt"}:
+        raise ValueError("The existing OTA release has unexpected assets")
+    if any(asset["state"] != "uploaded" for asset in assets.values()):
+        raise ValueError("The existing OTA release has incomplete uploads")
+    if assets[IPA_NAME].get("digest") != f"sha256:{previous['sha256']}":
+        raise ValueError("The existing signed IPA does not match its metadata")
+    if assets["ota.json"].get("digest") != f"sha256:{hashlib.sha256(raw).hexdigest()}":
+        raise ValueError("The existing OTA metadata digest does not match")
+
+
+def publish(args: argparse.Namespace, metadata: dict) -> bool:
     repository = github("api", f"repos/{args.repository}")
     if repository["private"]:
         raise ValueError("OTA downloads require a public release repository")
-    releases = json.loads(run(
+    pages = json.loads(run(
         "gh", "api", "--paginate", "--slurp", f"repos/{args.repository}/releases?per_page=100",
     ))
-    for release in (release for page in releases for release in page):
-        if release["tag_name"] == metadata["tag"]:
-            raise ValueError("This release already exists; do not overwrite a signed OTA release")
+    releases = [release for page in pages for release in page]
+    existing = next((release for release in releases if release["tag_name"] == metadata["tag"]), None)
+    if existing is not None:
+        if args.reuse_existing_release:
+            verify_existing_release(args, metadata, existing)
+            return False
+        raise ValueError("This release already exists; do not overwrite a signed OTA release")
+    for release in releases:
         if release["draft"] or release["prerelease"]:
             continue
         if not any(asset["name"] == "ota.json" for asset in release["assets"]):
@@ -219,6 +256,7 @@ def publish(args: argparse.Namespace, metadata: dict) -> None:
         str(args.output / "SHA256SUMS.txt"))
     run("gh", "release", "edit", metadata["tag"], "--repo", args.repository,
         "--draft=false", "--latest")
+    return True
 
 
 def main() -> None:
@@ -233,6 +271,7 @@ def main() -> None:
     parser.add_argument("--bundle-id")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--publish", action="store_true")
+    parser.add_argument("--reuse-existing-release", action="store_true")
     args = parser.parse_args()
     args.output = args.output.expanduser().resolve()
     if args.output.is_relative_to(ROOT):
@@ -240,6 +279,10 @@ def main() -> None:
     for repository in (args.repository, args.source_repository):
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
             parser.error("Invalid repository")
+    if args.source_tag and not re.fullmatch(r"v\d+\.\d+\.\d+", args.source_tag):
+        parser.error("Source tag must be a semantic version such as v1.0.4")
+    if args.reuse_existing_release and not args.publish:
+        parser.error("--reuse-existing-release requires --publish")
     profile = load_profile(args.profile)
     password = os.environ.get("IOS_CERTIFICATE_PASSWORD")
     if password is None:
@@ -253,6 +296,8 @@ def main() -> None:
         args.output.mkdir()
         ipa = args.ipa or download_ipa(args.source_repository, args.source_tag, work)
         metadata = sign(args, ipa, profile, work, password)
+        if args.source_tag and metadata["tag"] != args.source_tag:
+            raise ValueError("The IPA version does not match the requested source tag")
         metadata_path = args.output / "ota.json"
         metadata_path.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
         run("python3", str(ROOT / ".github/scripts/ota_site.py"),
@@ -272,9 +317,13 @@ def main() -> None:
         (args.output / "release-notes.md").write_text(notes, encoding="utf-8")
         shutil.copytree(args.output, output)
     args.output = output
-    if args.publish:
-        publish(args, metadata)
-    print(json.dumps({"output": str(args.output), "published": args.publish, **metadata}, indent=2))
+    published = publish(args, metadata) if args.publish else False
+    print(json.dumps({
+        "output": str(args.output),
+        "published": published,
+        "reusedRelease": args.publish and not published,
+        **metadata,
+    }, indent=2))
 
 
 if __name__ == "__main__":
