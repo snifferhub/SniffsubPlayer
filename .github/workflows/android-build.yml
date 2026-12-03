@@ -252,8 +252,8 @@ jobs:
             --ipa dist/SniffSubPlayer-iOS-unsigned.ipa \
             --version "$APP_VERSION" --build "$RELEASE_BUILD_NUMBER" --tag "$RELEASE_TAG" \
             --repository "$PUBLIC_RELEASE_REPOSITORY" \
+            --source-repository "$GITHUB_REPOSITORY" --source-revision "$GITHUB_SHA" \
             --notes dist/release-notes.md --output dist/altstore-source.json
-          cp iosApp/SniffSubPlayer/Assets.xcassets/AppIcon.appiconset/AppIcon.png dist/icon.png
 
       - name: Verify packages and source and create shared checksums
         run: |
@@ -261,10 +261,9 @@ jobs:
           test -s dist/SniffSubPlayer-iOS-unsigned.ipa
           test -s dist/release-notes.md
           test -s dist/altstore-source.json
-          test -s dist/icon.png
           cd dist
           sha256sum SniffSubPlayer-Android.apk SniffSubPlayer-iOS-unsigned.ipa \
-            altstore-source.json icon.png > SHA256SUMS.txt
+            altstore-source.json > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
 
       - name: Create repository-scoped release bot token
@@ -296,7 +295,7 @@ jobs:
           fi
           gh release upload "$RELEASE_TAG" \
             dist/SniffSubPlayer-Android.apk dist/SniffSubPlayer-iOS-unsigned.ipa dist/SHA256SUMS.txt \
-            dist/altstore-source.json dist/icon.png \
+            dist/altstore-source.json \
             --repo "$PUBLIC_RELEASE_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" \
             --repo "$PUBLIC_RELEASE_REPOSITORY" \

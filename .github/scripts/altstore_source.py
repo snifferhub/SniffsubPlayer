@@ -27,6 +27,8 @@ def main() -> None:
     parser.add_argument("--build", required=True)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--repository", default="snifferhub/SniffSubPlayer-Releases")
+    parser.add_argument("--source-repository", required=True)
+    parser.add_argument("--source-revision", required=True)
     parser.add_argument("--notes", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -37,6 +39,10 @@ def main() -> None:
         raise ValueError("Release build must be a positive integer")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repository):
         raise ValueError("Expected an owner/repository name")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.source_repository):
+        raise ValueError("Expected a source owner/repository name")
+    if not re.fullmatch(r"[0-9a-f]{40}", args.source_revision):
+        raise ValueError("Expected a full source commit SHA")
 
     with ZipFile(args.ipa) as ipa:
         plists = [name for name in ipa.namelist() if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", name)]
@@ -65,7 +71,10 @@ def main() -> None:
 
     base_url = f"https://github.com/{args.repository}/releases"
     asset_url = f"{base_url}/download/{quote(args.tag, safe='')}"
-    icon_url = f"{asset_url}/icon.png"
+    icon_url = (
+        f"https://raw.githubusercontent.com/{args.source_repository}/{args.source_revision}"
+        "/iosApp/SniffSubPlayer/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+    )
     version = {
         "version": args.version,
         "buildVersion": args.build,
