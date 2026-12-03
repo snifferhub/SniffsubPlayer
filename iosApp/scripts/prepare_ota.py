@@ -11,6 +11,7 @@ from pathlib import Path
 import plistlib
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -150,6 +151,16 @@ def sign(args: argparse.Namespace, ipa: Path, profile: dict, work: Path, passwor
     compatible_p12 = work / "identity.p12"
     certificate_path = work / "certificate.pem"
     certificate_path.write_bytes(certificate_pem)
+    issuer = run("openssl", "x509", "-issuer", "-noout", data=certificate_pem).decode()
+    generation = re.search(r"\bOU\s*=\s*(G[0-9]+)(?:,|$)", issuer)
+    intermediate_path = None
+    if "Apple Worldwide Developer Relations Certification Authority" in issuer and generation:
+        intermediate_path = work / "apple-intermediate.cer"
+        intermediate_path.write_bytes(run(
+            "curl", "--fail", "--silent", "--show-error", "--location",
+            "--proto", "=https", "--proto-redir", "=https", "--max-time", "30",
+            f"https://www.apple.com/certificateauthority/AppleWWDRCA{generation[1]}.cer",
+        ))
     key_material = run(
         "openssl", "pkcs12", "-in", str(args.certificate), "-passin", "env:OTA_P12_PASSWORD",
         "-nodes", env=environment,
@@ -160,14 +171,21 @@ def sign(args: argparse.Namespace, ipa: Path, profile: dict, work: Path, passwor
         "-certpbe", "PBE-SHA1-3DES", "-macalg", "sha1", data=key_material, env=environment)
     del key_material
     keychain = str(work / "signing.keychain-db")
+    original_keychains = shlex.split(run("security", "list-keychains", "-d", "user").decode())
     run("security", "create-keychain", "-p", keychain_password, keychain)
     try:
+        run("security", "list-keychains", "-d", "user", "-s", keychain, *original_keychains)
         run("security", "unlock-keychain", "-p", keychain_password, keychain)
         run("security", "set-keychain-settings", "-lut", "3600", keychain)
+        if intermediate_path is not None:
+            run("security", "import", str(intermediate_path), "-k", keychain)
         run("security", "import", str(compatible_p12), "-k", keychain,
             "-P", keychain_password, "-T", "/usr/bin/codesign")
         run("security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:",
             "-s", "-k", keychain_password, keychain)
+        identities = run("security", "find-identity", "-v", "-p", "codesigning", keychain).decode()
+        if identity not in identities:
+            raise ValueError("The temporary keychain has no trusted matching signing identity")
         nested = [path for path in app.rglob("*")
                   if path.suffix in {".framework", ".dylib"} and not path.is_symlink()]
         for binary in sorted(nested, key=lambda path: len(path.parts), reverse=True):
@@ -185,7 +203,10 @@ def sign(args: argparse.Namespace, ipa: Path, profile: dict, work: Path, passwor
         run("ditto", "-c", "-k", "--norsrc", "--keepParent",
             str(unpacked / "Payload"), str(args.output / IPA_NAME))
     finally:
-        run("security", "delete-keychain", keychain)
+        try:
+            run("security", "list-keychains", "-d", "user", "-s", *original_keychains)
+        finally:
+            run("security", "delete-keychain", keychain)
     return {
         "repository": args.repository,
         "tag": f"v{version}",
