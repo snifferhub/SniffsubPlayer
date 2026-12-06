@@ -259,7 +259,7 @@ struct PlayerView: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 15, weight: .semibold))
                             .frame(width: 38, height: 38)
-                            .modifier(PlayerGlassSurface(shape: Circle()))
+                            .modifier(PlayerGlassSurface(shape: Circle(), usesClearGlass: true))
                     }
                     .accessibilityLabel("关闭播放器")
 
@@ -282,7 +282,7 @@ struct PlayerView: View {
                             Image(uiImage: AVPictureInPictureController.pictureInPictureButtonStartImage)
                                 .renderingMode(.template)
                                 .frame(width: 44, height: 38)
-                                .modifier(PlayerGlassSurface(shape: Capsule()))
+                                .modifier(PlayerGlassSurface(shape: Capsule(), usesClearGlass: true))
                         }
                         .disabled(!pictureInPicture.isPossible || isScrubbing)
                         .accessibilityLabel("画中画")
@@ -298,7 +298,7 @@ struct PlayerView: View {
                         Text(rateLabel(playbackRate))
                             .font(.subheadline.monospacedDigit().weight(.semibold))
                             .frame(minWidth: 52, minHeight: 44)
-                            .modifier(PlayerGlassSurface(shape: Capsule()))
+                            .modifier(PlayerGlassSurface(shape: Capsule(), usesClearGlass: true))
                     }
                     .simultaneousGesture(TapGesture().onEnded {
                         showControls = true
@@ -316,7 +316,7 @@ struct PlayerView: View {
                         Image(systemName: cues.isEmpty ? "captions.bubble" : "captions.bubble.fill")
                             .font(.system(size: 17, weight: .semibold))
                             .frame(width: 44, height: 38)
-                            .modifier(PlayerGlassSurface(shape: Capsule()))
+                            .modifier(PlayerGlassSurface(shape: Capsule(), usesClearGlass: true))
                     }
                     .accessibilityLabel("字幕设置")
                 }
@@ -387,7 +387,7 @@ struct PlayerView: View {
             Image(systemName: systemName)
                 .font(.system(size: size, weight: .semibold))
                 .frame(width: prominent ? 70 : 54, height: prominent ? 70 : 54)
-                .modifier(PlayerGlassSurface(shape: Circle()))
+                .modifier(PlayerGlassSurface(shape: Circle(), usesClearGlass: true))
         }
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.32), radius: 12, y: 5)
@@ -1102,12 +1102,14 @@ private struct PlayerGlassSurface<SurfaceShape: Shape>: ViewModifier {
     let shape: SurfaceShape
     var fallback: Material = .ultraThin
     var interactive = true
+    var usesClearGlass = false
 
     @Environment(\.isEnabled) private var isEnabled
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.glassEffect(.regular.interactive(interactive && isEnabled), in: shape)
+            let glass: Glass = usesClearGlass ? .clear : .regular
+            content.glassEffect(glass.interactive(interactive && isEnabled), in: shape)
         } else {
             content.background(fallback, in: shape)
         }
