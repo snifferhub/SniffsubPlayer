@@ -8,14 +8,11 @@ import UniformTypeIdentifiers
 import WebKit
 
 struct PlayerView: View {
-    private enum PendingSubtitleAction {
-        case search
-        case importFile
-    }
-
     let candidate: ComposeApp.MediaCandidate
+    let pageTitle: String
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("SniffSubPlayer.playerAccentColor") private var playerAccentColorID = PlayerAccentColor.defaultValue
     @State private var player = AVPlayer()
     @StateObject private var pictureInPicture = PlayerPictureInPicture()
@@ -30,7 +27,6 @@ struct PlayerView: View {
     @State private var showingSubtitleImporter = false
     @State private var showingSubtitleSearch = false
     @State private var showingSubtitleSettings = false
-    @State private var pendingSubtitleAction: PendingSubtitleAction?
     @State private var subtitlecatPage: WebSheetPage?
     @State private var subtitleSourceText = ""
     @State private var status = ""
@@ -45,6 +41,10 @@ struct PlayerView: View {
     @State private var isDraggingSeek = false
     @State private var seekRevision = 0
     @State private var searchQuery = ""
+    @State private var didStartAutomaticSubtitleSearch = false
+    @State private var allowsAutomaticSubtitleSelection = true
+    @State private var selectedOnlineSubtitleURL: String?
+    @State private var manualSubtitleTask: Task<Void, Never>?
     @State private var onlineSubtitles: [OnlineSubtitle] = []
     @State private var isSearchingSubtitles = false
     @State private var lastSubtitleSearchQuery: String?
@@ -138,18 +138,17 @@ struct PlayerView: View {
                     .allowsHitTesting(false)
             }
 
-            if !pictureInPicture.isPresenting && showControls {
+            if !pictureInPicture.isPresenting && showControls && !showingSubtitleSettings {
                 controls
                     .transition(.opacity)
             }
 
-            if showingSubtitleSettings {
-                subtitleSettingsOverlay
-                    .transition(.scale(scale: 0.96).combined(with: .opacity))
-            }
+            subtitleSettingsDrawer
+                .allowsHitTesting(showingSubtitleSettings)
+                .zIndex(1)
         }
         .animation(.easeInOut(duration: 0.22), value: showControls)
-        .animation(.easeInOut(duration: 0.2), value: showingSubtitleSettings)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.38), value: showingSubtitleSettings)
         .onChange(of: playbackRate) { _ in
             applyPlaybackRate()
             keepControlsVisibleForInteraction()
@@ -186,11 +185,13 @@ struct PlayerView: View {
             allowsMultipleSelection: false,
             onCompletion: importSubtitle
         )
-        .sheet(isPresented: $showingSubtitleSearch) {
+        .sheet(isPresented: $showingSubtitleSearch, onDismiss: keepControlsVisibleForInteraction) {
             subtitleSearchSheet
         }
+        .task {
+            await loadInitialSubtitle()
+        }
         .onAppear {
-            searchQuery = VideoIDExtractor.extract(from: [candidate.pageUrl, candidate.url])
             OrientationManager.lock([.landscapeLeft, .landscapeRight], preferred: .landscapeRight)
             configureAudioSession()
             configurePlayer()
@@ -198,6 +199,7 @@ struct PlayerView: View {
             scheduleControlsAutoHide()
         }
         .onDisappear {
+            manualSubtitleTask?.cancel()
             pictureInPicture.stop()
             hideControlsTask?.cancel()
             seekFeedbackTask?.cancel()
@@ -287,44 +289,21 @@ struct PlayerView: View {
                         .disabled(!pictureInPicture.isPossible || isScrubbing)
                         .accessibilityLabel("画中画")
                     }
-
-                    Menu {
-                        Picker("播放速度", selection: $playbackRate) {
-                            ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
-                                Text(rateLabel(rate)).tag(rate)
-                            }
-                        }
-                    } label: {
-                        Text(rateLabel(playbackRate))
-                            .font(.subheadline.monospacedDigit().weight(.semibold))
-                            .frame(minWidth: 52, minHeight: 44)
-                            .modifier(PlayerGlassSurface(shape: Capsule(), usesClearGlass: true))
-                    }
-                    .simultaneousGesture(TapGesture().onEnded {
-                        showControls = true
-                        hideControlsTask?.cancel()
-                    })
-                    .accessibilityLabel("播放速度")
-                    .accessibilityValue(rateLabel(playbackRate))
-
-                    Button {
-                        keepControlsVisibleForInteraction()
-                        withAnimation {
-                            showingSubtitleSettings = true
-                        }
-                    } label: {
-                        Image(systemName: cues.isEmpty ? "captions.bubble" : "captions.bubble.fill")
-                            .font(.system(size: 17, weight: .semibold))
-                            .frame(width: 44, height: 38)
-                            .modifier(PlayerGlassSurface(shape: Capsule(), usesClearGlass: true))
-                    }
-                    .accessibilityLabel("字幕设置")
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 22)
                 .padding(.top, 14)
 
                 Spacer()
+
+                HStack(spacing: 8) {
+                    subtitleMenu
+                    playbackSpeedMenu
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 6)
 
                 HStack(spacing: 10) {
                     Text(formatTime(currentTime))
@@ -393,108 +372,140 @@ struct PlayerView: View {
         .shadow(color: .black.opacity(0.32), radius: 12, y: 5)
     }
 
-    private var subtitleSettingsOverlay: some View {
-        ZStack {
-            Color.black.opacity(0.3)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    withAnimation { showingSubtitleSettings = false }
-                }
-
-            VStack(spacing: 16) {
-                HStack {
-                    Text("字幕设置")
-                        .font(.headline)
-                    Spacer()
-                    Button {
-                        withAnimation { showingSubtitleSettings = false }
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                HStack(spacing: 10) {
-                    subtitleActionButton("在线字幕", systemImage: "magnifyingglass", action: .search)
-                    subtitleActionButton("导入文件", systemImage: "doc.badge.plus", action: .importFile)
-                }
-
-                Divider()
-
-                HStack(spacing: 12) {
-                    Text("同步")
-                        .frame(width: 52, alignment: .leading)
-                    Button("−0.5") { adjustOffset(-0.5) }
-                        .buttonStyle(.bordered)
-                    Text(String(format: "%+.1f 秒", subtitleOffset))
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(minWidth: 70)
-                    Button("+0.5") { adjustOffset(0.5) }
-                        .buttonStyle(.bordered)
-                    Spacer()
-                }
-
-                VStack(spacing: 12) {
-                    HStack {
-                        Text("字号")
-                            .frame(width: 52, alignment: .leading)
-                        Slider(value: $subtitleSize, in: 18...56, step: 1)
-                            .tint(playerAccentColor)
-                        Text("\(Int(subtitleSize)) pt")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(width: 52, alignment: .trailing)
-                    }
-
-                    HStack {
-                        Text("位置")
-                            .frame(width: 52, alignment: .leading)
-                        Slider(value: $subtitleBottom, in: 8...180, step: 1)
-                            .tint(playerAccentColor)
-                        Text("\(Int(subtitleBottom)) pt")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(width: 52, alignment: .trailing)
-                    }
+    private var playbackSpeedMenu: some View {
+        Menu {
+            Picker("播放速度", selection: $playbackRate) {
+                ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
+                    Text(rateLabel(rate)).tag(rate)
                 }
             }
-            .padding(20)
-            .frame(maxWidth: 520)
-            .modifier(PlayerGlassSurface(
-                shape: RoundedRectangle(cornerRadius: 22, style: .continuous),
-                fallback: .regular,
-                interactive: false
-            ))
-            .overlay {
-                if #unavailable(iOS 26.0) {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .stroke(.white.opacity(0.12), lineWidth: 1)
-                }
-            }
-            .shadow(color: .black.opacity(0.38), radius: 30, y: 14)
-            .padding(.horizontal, 28)
+        } label: {
+            playbackMenuIcon("speedometer")
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .simultaneousGesture(TapGesture().onEnded { hideControlsTask?.cancel() })
+        .accessibilityLabel("播放速度")
+        .accessibilityValue(rateLabel(playbackRate))
     }
 
-    private func subtitleActionButton(
-        _ title: String,
-        systemImage: String,
-        action: PendingSubtitleAction
-    ) -> some View {
-        Button {
-            requestSubtitleAction(action)
+    private var subtitleMenu: some View {
+        Menu {
+            Button {
+                allowsAutomaticSubtitleSelection = false
+                showingSubtitleSearch = true
+            } label: {
+                Label("在线字幕", systemImage: "magnifyingglass")
+            }
+            Button {
+                allowsAutomaticSubtitleSelection = false
+                manualSubtitleTask?.cancel()
+                showingSubtitleImporter = true
+            } label: {
+                Label("导入文件", systemImage: "doc.badge.plus")
+            }
+            Button {
+                hideControlsTask?.cancel()
+                showingSubtitleSettings = true
+            } label: {
+                Label("显示与同步", systemImage: "slider.horizontal.3")
+            }
+            Button(action: turnOffSubtitles) {
+                Label("关闭字幕", systemImage: "captions.bubble")
+            }
+            .disabled(cues.isEmpty && !allowsAutomaticSubtitleSelection && downloadingSubtitleURL == nil)
         } label: {
-            Label(title, systemImage: systemImage)
-                .font(.subheadline.weight(.medium))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
+            playbackMenuIcon(cues.isEmpty ? "captions.bubble" : "captions.bubble.fill")
         }
-        .buttonStyle(.bordered)
-        .tint(.primary)
+        .simultaneousGesture(TapGesture().onEnded { hideControlsTask?.cancel() })
+        .accessibilityLabel("字幕")
+        .accessibilityValue(cues.isEmpty ? "关闭" : "开启")
+    }
+
+    private func playbackMenuIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 17, weight: .semibold))
+            .frame(width: 44, height: 44)
+            .modifier(PlayerGlassSurface(shape: Capsule(), usesClearGlass: true))
+    }
+
+    private var subtitleSettingsDrawer: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .trailing) {
+                if showingSubtitleSettings {
+                    Color.black.opacity(0.14)
+                        .ignoresSafeArea()
+                        .onTapGesture(perform: closeSubtitleSettings)
+                        .accessibilityHidden(true)
+                        .transition(reduceMotion ? .identity : .opacity)
+
+                    subtitleSettingsPanel
+                        .frame(width: min(340, max(0, geometry.size.width - 48)))
+                        .padding(12)
+                        .transition(reduceMotion ? .identity : .move(edge: .trailing))
+                        .zIndex(1)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        }
+    }
+
+    private var subtitleSettingsPanel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("字幕显示与同步")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("完成", action: closeSubtitleSettings)
+                    .buttonStyle(.bordered)
+                    .frame(minHeight: 44)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+
+            Divider()
+
+            ScrollView {
+                VStack(spacing: 12) {
+                    Stepper {
+                        LabeledContent("同步", value: String(format: "%+.1f 秒", subtitleOffset))
+                    } onIncrement: {
+                        adjustOffset(0.5)
+                    } onDecrement: {
+                        adjustOffset(-0.5)
+                    }
+                    Divider()
+                    LabeledContent("字号") {
+                        Slider(value: $subtitleSize, in: 18...56, step: 1)
+                            .tint(playerAccentColor)
+                            .accessibilityLabel("字号")
+                            .accessibilityValue("\(Int(subtitleSize)) pt")
+                    }
+                    Divider()
+                    LabeledContent("位置") {
+                        Slider(value: $subtitleBottom, in: 8...180, step: 1)
+                            .tint(playerAccentColor)
+                            .accessibilityLabel("位置")
+                            .accessibilityValue("\(Int(subtitleBottom)) pt")
+                    }
+                }
+                .padding(12)
+                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+                .padding(16)
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .modifier(PlayerGlassSurface(
+            shape: RoundedRectangle(cornerRadius: 24),
+            fallbackMaterial: .regular,
+            interactive: false
+        ))
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape, closeSubtitleSettings)
+    }
+
+    private func closeSubtitleSettings() {
+        showingSubtitleSettings = false
+        keepControlsVisibleForInteraction()
     }
 
     private var subtitleSearchSheet: some View {
@@ -537,7 +548,8 @@ struct PlayerView: View {
                 } else {
                     List(onlineSubtitles) { item in
                         Button {
-                            Task { await loadRemoteSubtitle(item) }
+                            manualSubtitleTask?.cancel()
+                            manualSubtitleTask = Task { await loadRemoteSubtitle(item) }
                         } label: {
                             HStack {
                                 Text(item.displayName)
@@ -545,6 +557,9 @@ struct PlayerView: View {
                                 Spacer()
                                 if downloadingSubtitleURL == item.url {
                                     ProgressView()
+                                } else if selectedOnlineSubtitleURL == item.url {
+                                    Image(systemName: "checkmark")
+                                        .accessibilityLabel("当前字幕")
                                 }
                             }
                         }
@@ -594,31 +609,6 @@ struct PlayerView: View {
                 subtitlecatPage = WebSheetPage(url: url)
                 return .handled
             })
-    }
-
-    private func requestSubtitleAction(_ action: PendingSubtitleAction) {
-        pendingSubtitleAction = action
-        withAnimation { showingSubtitleSettings = false }
-
-        Task {
-            try? await Task.sleep(nanoseconds: 220_000_000)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                performPendingSubtitleAction()
-            }
-        }
-    }
-
-    private func performPendingSubtitleAction() {
-        guard let action = pendingSubtitleAction else { return }
-        pendingSubtitleAction = nil
-
-        switch action {
-        case .search:
-            showingSubtitleSearch = true
-        case .importFile:
-            showingSubtitleImporter = true
-        }
     }
 
     private var subtitleContentTypes: [UTType] {
@@ -927,6 +917,7 @@ struct PlayerView: View {
     }
 
     private func importSubtitle(_ result: Result<[URL], Error>) {
+        defer { keepControlsVisibleForInteraction() }
         do {
             guard let url = try result.get().first else { return }
             let scoped = url.startAccessingSecurityScopedResource()
@@ -939,39 +930,56 @@ struct PlayerView: View {
                 ?? String(data: data, encoding: .unicode)
                 ?? String(data: data, encoding: .shiftJIS)
                 ?? ""
-            applySubtitle(text, label: url.lastPathComponent)
+            if applySubtitle(text, label: url.lastPathComponent) {
+                selectedOnlineSubtitleURL = nil
+            } else {
+                status = "没有解析到有效字幕"
+            }
         } catch {
             status = "字幕导入失败: \(error.localizedDescription)"
         }
     }
 
-    private func loadSharedSubtitles(_ text: String) -> [SubtitleCue] {
-        subtitleTimeline.load(text: text, offsetMs: SubtitleParser.milliseconds(subtitleOffset)).map {
+    private func loadSharedSubtitles(_ text: String, into timeline: SubtitleTimeline) -> [SubtitleCue] {
+        timeline.load(text: text, offsetMs: SubtitleParser.milliseconds(subtitleOffset)).map {
             SubtitleCue(start: Double($0.startMs) / 1000, end: Double($0.endMs) / 1000, text: $0.text)
         }
     }
 
-    private func applySubtitle(_ text: String, label: String) {
-        cues = loadSharedSubtitles(text)
+    private func applySubtitle(_ text: String, label: String?) -> Bool {
+        let timeline = SubtitleTimeline()
+        let parsedCues = loadSharedSubtitles(text, into: timeline)
+        guard !parsedCues.isEmpty else { return false }
+
+        subtitleTimeline = timeline
+        cues = parsedCues
         subtitleSourceText = text
-        status = cues.isEmpty ? "没有解析到有效字幕" : "已载入 \(cues.count) 条字幕 (\(label))"
+        updateSubtitle(at: currentTime)
+        if let label {
+            status = "已载入 \(cues.count) 条字幕 (\(label))"
+        }
+        return true
+    }
+
+    private func turnOffSubtitles() {
+        allowsAutomaticSubtitleSelection = false
+        manualSubtitleTask?.cancel()
+        subtitleTimeline = SubtitleTimeline()
+        subtitleSourceText = ""
+        subtitleText = ""
+        selectedOnlineSubtitleURL = nil
+        cues = []
+        status = "字幕已关闭"
+        keepControlsVisibleForInteraction()
     }
 
     private func adjustOffset(_ delta: TimeInterval) {
         subtitleOffset += delta
         if !subtitleSourceText.isEmpty {
-            cues = loadSharedSubtitles(subtitleSourceText)
+            cues = loadSharedSubtitles(subtitleSourceText, into: subtitleTimeline)
+            updateSubtitle(at: currentTime)
         }
         status = String(format: "字幕偏移 %.1fs", subtitleOffset)
-    }
-
-    private func adjustSubtitleBottom(_ delta: Double) {
-        subtitleBottom = clampedSubtitleBottom(subtitleBottom + delta)
-        status = "字幕底距 \(Int(subtitleBottom))pt"
-    }
-
-    private func clampedSubtitleBottom(_ value: Double) -> Double {
-        min(180, max(8, value))
     }
 
     private func toggleControlsVisibility() {
@@ -1019,9 +1027,26 @@ struct PlayerView: View {
         searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private func loadInitialSubtitle() async {
+        guard !didStartAutomaticSubtitleSearch, candidate.kind != .blob, !Task.isCancelled else { return }
+        didStartAutomaticSubtitleSearch = true
+        defer { allowsAutomaticSubtitleSelection = false }
+
+        let identifier = VideoIDExtractor.extract(from: [candidate.pageUrl, candidate.url])
+        let query = identifier.isEmpty ? pageTitle.trimmingCharacters(in: .whitespacesAndNewlines) : identifier
+        guard !query.isEmpty else { return }
+        if searchQuery.isEmpty { searchQuery = query }
+        await searchOnlineSubtitles(query)
+        guard !Task.isCancelled, allowsAutomaticSubtitleSelection,
+              lastSubtitleSearchQuery == query, let subtitle = onlineSubtitles.first else { return }
+        await loadRemoteSubtitle(subtitle, automatically: true)
+    }
+
     private func requestSubtitleSearch() {
         let query = subtitleSearchQuery
-        Task { await searchOnlineSubtitles(query) }
+        guard !query.isEmpty, !isSearchingSubtitles, downloadingSubtitleURL == nil else { return }
+        manualSubtitleTask?.cancel()
+        manualSubtitleTask = Task { await searchOnlineSubtitles(query) }
     }
 
     private func searchOnlineSubtitles(_ query: String) async {
@@ -1056,15 +1081,17 @@ struct PlayerView: View {
         }
     }
 
-    private func loadRemoteSubtitle(_ item: OnlineSubtitle) async {
-        guard downloadingSubtitleURL == nil, !isSearchingSubtitles else { return }
+    private func loadRemoteSubtitle(_ item: OnlineSubtitle, automatically: Bool = false) async {
+        guard !Task.isCancelled, downloadingSubtitleURL == nil, !isSearchingSubtitles else { return }
         guard let url = URL(string: item.url) else {
             subtitleSearchMessage = "字幕链接无效"
             return
         }
-        downloadingSubtitleURL = item.url
-        subtitleSearchMessage = ""
-        defer { downloadingSubtitleURL = nil }
+        if !automatically {
+            downloadingSubtitleURL = item.url
+            subtitleSearchMessage = ""
+        }
+        defer { if !automatically { downloadingSubtitleURL = nil } }
 
         do {
             var request = URLRequest(url: url)
@@ -1074,13 +1101,19 @@ struct PlayerView: View {
                 throw URLError(.badServerResponse)
             }
 
+            guard !Task.isCancelled, !automatically || allowsAutomaticSubtitleSelection else { return }
             let text = String(data: data, encoding: .utf8)
                 ?? String(data: data, encoding: .unicode)
                 ?? String(data: data, encoding: .shiftJIS)
                 ?? ""
-            applySubtitle(text, label: item.name)
-            showingSubtitleSearch = false
+            guard applySubtitle(text, label: automatically ? nil : item.name) else {
+                subtitleSearchMessage = "没有解析到有效字幕"
+                return
+            }
+            selectedOnlineSubtitleURL = item.url
+            if !automatically { showingSubtitleSearch = false }
         } catch {
+            guard !Task.isCancelled, !automatically || allowsAutomaticSubtitleSelection else { return }
             subtitleSearchMessage = "字幕下载失败: \(error.localizedDescription)"
         }
     }
@@ -1100,7 +1133,7 @@ struct PlayerView: View {
 
 private struct PlayerGlassSurface<SurfaceShape: Shape>: ViewModifier {
     let shape: SurfaceShape
-    var fallback: Material = .ultraThin
+    var fallbackMaterial: Material = .ultraThin
     var interactive = true
     var usesClearGlass = false
 
@@ -1111,7 +1144,7 @@ private struct PlayerGlassSurface<SurfaceShape: Shape>: ViewModifier {
             let glass: Glass = usesClearGlass ? .clear : .regular
             content.glassEffect(glass.interactive(interactive && isEnabled), in: shape)
         } else {
-            content.background(fallback, in: shape)
+            content.background(fallbackMaterial, in: shape)
         }
     }
 }

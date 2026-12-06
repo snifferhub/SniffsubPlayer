@@ -122,7 +122,7 @@ internal class IosWebViewController(
         // Scene activity controls polling and sniffing, not the selected page's visibility.
         // An inactive iPad scene must keep its page rendered instead of exposing the background.
         webView.hidden = !selected
-        webView.userInteractionEnabled = active
+        webView.userInteractionEnabled = selected
         val desiredUserAgent = state.userAgent.ifBlank { null }
         val userAgentChanged = appliedUserAgent != desiredUserAgent
         if (userAgentChanged) {

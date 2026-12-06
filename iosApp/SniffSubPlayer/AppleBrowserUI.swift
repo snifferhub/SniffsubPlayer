@@ -221,23 +221,28 @@ struct AppleBrowserScreen: View {
     }
 
     var body: some View {
+        let showingStartPage = model.currentURL.isEmpty
         NavigationStack {
             VStack(spacing: 0) {
                 browserHeader
                 ZStack {
                     NativeBrowserView(host: model.host)
                         .ignoresSafeArea(.container, edges: .bottom)
-                    if model.currentURL.isEmpty {
-                        startPage
-                            .id(model.tabs.selectedId)
-                            .transition(.asymmetric(
-                                insertion: .scale(scale: 0.985, anchor: .top).combined(with: .opacity),
-                                removal: .opacity
-                            ))
+                    ZStack {
+                        if showingStartPage {
+                            startPage
+                                .id(model.tabs.selectedId)
+                                .transition(.asymmetric(
+                                    insertion: .scale(scale: 0.985, anchor: .top).combined(with: .opacity),
+                                    removal: .opacity
+                                ))
+                        }
                     }
+                    .allowsHitTesting(showingStartPage)
+                    .accessibilityHidden(!showingStartPage)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .animation(.easeOut(duration: 0.22), value: model.currentURL.isEmpty)
+                .animation(.easeOut(duration: 0.22), value: showingStartPage)
                 .animation(.spring(response: 0.34, dampingFraction: 0.88), value: model.tabs.selectedId)
                 .overlay(alignment: .top) {
                     if let message = model.state.transientMessage {

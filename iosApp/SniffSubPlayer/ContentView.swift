@@ -6,6 +6,7 @@ struct ContentView: View {
     private struct PlayerPresentation: Identifiable {
         let id = UUID()
         let candidate: ComposeApp.MediaCandidate
+        let pageTitle: String
     }
 
     @StateObject private var adBlockManager: AdBlockManager
@@ -24,7 +25,8 @@ struct ContentView: View {
         AppleBrowserScreen(model: browser, onOpenSettings: { showingSettings = true }) { candidate in
             browser.host.dismissCandidates()
             browser.host.stopSniffing()
-            selectedCandidate = PlayerPresentation(candidate: candidate)
+            let pageTitle = candidate.pageUrl == browser.currentURL ? browser.state.title : ""
+            selectedCandidate = PlayerPresentation(candidate: candidate, pageTitle: pageTitle)
         }
         .sheet(isPresented: $showingSettings) {
             AppleSettingsScreen(model: browser, adBlockManager: adBlockManager) { bookmark in
@@ -33,7 +35,7 @@ struct ContentView: View {
             }
         }
         .fullScreenCover(item: $selectedCandidate) { presentation in
-            PlayerView(candidate: presentation.candidate)
+            PlayerView(candidate: presentation.candidate, pageTitle: presentation.pageTitle)
         }
         .onAppear {
             updateBrowserActivity()
