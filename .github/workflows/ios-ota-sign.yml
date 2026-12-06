@@ -1,0 +1,83 @@
+name: Sign and Publish iOS OTA
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_tag:
+        description: "Published unsigned IPA version (empty = latest)"
+        required: false
+        type: string
+  workflow_run:
+    workflows: ["Build and Publish Android and iOS"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ota-signing
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  sign:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Check out signing scripts
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Select preinstalled signing tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          for directory in /opt/homebrew/opt/openssl@3/bin /usr/local/opt/openssl@3/bin; do
+            if [[ -x "$directory/openssl" ]]; then
+              printf '%s\n' "$directory" >> "$GITHUB_PATH"
+              "$directory/openssl" version
+              break
+            fi
+          done
+          python3 -c 'import sys; assert sys.version_info >= (3, 11)'
+
+      - name: Sign published IPA and publish OTA release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
+          IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID }}
+          IOS_OTA_BASE_URL: ${{ vars.IOS_OTA_BASE_URL }}
+          SOURCE_TAG: ${{ inputs.source_tag }}
+        run: python3 iosApp/scripts/ci_sign_ota.py
+
+      - name: Remove remaining temporary signing material
+        if: always()
+        shell: bash
+        run: |
+          for directory in "$RUNNER_TEMP"/sniffsub-ci-sign-*; do
+            [[ -d "$directory" ]] || continue
+            while IFS= read -r -d '' keychain; do
+              security delete-keychain "$keychain" || true
+            done < <(find "$directory" -name signing.keychain-db -type f -print0)
+            rm -rf -- "$directory"
+          done
+          rm -rf -- "$RUNNER_TEMP/sniffsub-ota-output"
+
+  pages:
+    needs: sign
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/ios-ota-pages.yml
