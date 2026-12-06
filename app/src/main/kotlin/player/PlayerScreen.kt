@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.graphics.Rect
+import android.os.SystemClock
+import android.text.format.Formatter
 import android.view.LayoutInflater
 import android.view.WindowManager
 import android.widget.Toast
@@ -20,8 +22,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,7 +43,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,8 +60,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -79,7 +84,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
@@ -100,6 +108,7 @@ import com.sniffsub.sniff_sub_player.subtitle.readSubtitleDocument
 import com.sniffsub.sniff_sub_player.subtitle.subtitleAt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -135,9 +144,14 @@ internal fun PlayerScreen(
     var scrubPositionMs by remember { mutableStateOf<Long?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf("") }
-    val player = remember(candidate.url, candidate.referer, candidate.userAgent) {
-        createPlayer(context, candidate)
+    val transfer = remember(candidate.url, candidate.referer, candidate.userAgent) { PlaybackTransfer() }
+    val player = remember(transfer) {
+        createPlayer(context, candidate, transfer)
     }
+    var bufferedPositionMs by remember(player) { mutableLongStateOf(0L) }
+    var isBuffering by remember(player) { mutableStateOf(player.isWaitingForBuffer()) }
+    var speedText by remember(player) { mutableStateOf("") }
+    val playbackActive = isPlaying || isBuffering
     val attachedView = remember(player) { arrayOfNulls<PlayerView>(1) }
     var videoSize by remember(player) { mutableStateOf(player.videoSize) }
     var canEnterPictureInPicture by remember(player) { mutableStateOf(false) }
@@ -303,6 +317,7 @@ internal fun PlayerScreen(
         val listener = object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 updatePictureInPicturePlayback()
+                isBuffering = player.isWaitingForBuffer()
             }
         }
         player.addListener(listener)
@@ -363,11 +378,29 @@ internal fun PlayerScreen(
         while (true) {
             val rawDuration = player.duration
             durationMs = if (rawDuration == C.TIME_UNSET || rawDuration < 0) 0L else rawDuration
+            bufferedPositionMs = player.bufferedPosition.coerceIn(0L, durationMs)
             if (scrubPositionMs == null) currentPositionMs = max(0L, player.currentPosition)
             isPlaying = player.isPlaying
             statusText = player.playerError?.localizedMessage.orEmpty()
             currentSubtitle = subtitleAt(cues, player.currentPosition)
             delay(200)
+        }
+    }
+
+    LaunchedEffect(transfer, playbackActive) {
+        speedText = ""
+        if (playbackActive) {
+            var previousBytes = transfer.bytes.get()
+            var previousTime = SystemClock.elapsedRealtime()
+            while (true) {
+                delay(1_000)
+                val now = SystemClock.elapsedRealtime()
+                val bytes = transfer.bytes.get()
+                val bytesPerSecond = (bytes - previousBytes) * 1_000 / (now - previousTime).coerceAtLeast(1)
+                speedText = "${Formatter.formatShortFileSize(context, bytesPerSecond)}/s"
+                previousBytes = bytes
+                previousTime = now
+            }
         }
     }
 
@@ -542,9 +575,11 @@ internal fun PlayerScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             PlayerControls(
-                isPlaying = isPlaying,
+                isPlaying = isPlaying || isBuffering,
                 currentPositionMs = scrubPositionMs ?: currentPositionMs,
+                bufferedPositionMs = bufferedPositionMs,
                 durationMs = durationMs,
+                networkSpeed = speedText.takeIf { playbackActive && it.isNotEmpty() },
                 statusText = statusText,
                 hasSubtitles = cues.isNotEmpty(),
                 showPictureInPictureButton = pictureInPicture.isSupported,
@@ -571,7 +606,7 @@ internal fun PlayerScreen(
                 onImportSubtitles = ::importSubtitle,
                 onSeekBack = { seekBy(-15_000L) },
                 onTogglePlayback = {
-                    if (player.isPlaying) {
+                    if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) {
                         player.pause()
                     } else {
                         if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
@@ -594,6 +629,13 @@ internal fun PlayerScreen(
                     scrubPositionMs = null
                     keepControlsVisible()
                 },
+            )
+        }
+
+        if (!controlsVisible && playbackActive && speedText.isNotEmpty()) {
+            NetworkSpeedText(
+                text = speedText,
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 22.dp, top = 27.dp),
             )
         }
 
@@ -621,6 +663,23 @@ internal fun PlayerScreen(
             PlayerFeedbackBubble("2×")
         }
     }
+}
+
+@Composable
+private fun NetworkSpeedText(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        color = Color.White.copy(alpha = 0.78f),
+        style = MaterialTheme.typography.bodySmall.copy(
+            shadow = Shadow(
+                color = Color.Black.copy(alpha = 0.8f),
+                offset = Offset(0f, 1f),
+                blurRadius = 2f,
+            ),
+        ),
+        maxLines = 1,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -653,7 +712,9 @@ internal fun createVideoPlayerView(context: Context): PlayerView =
 private fun PlayerControls(
     isPlaying: Boolean,
     currentPositionMs: Long,
+    bufferedPositionMs: Long,
     durationMs: Long,
+    networkSpeed: String?,
     statusText: String,
     hasSubtitles: Boolean,
     showPictureInPictureButton: Boolean,
@@ -697,6 +758,9 @@ private fun PlayerControls(
                 size = 42.dp,
                 iconSize = 22.dp,
             )
+            if (networkSpeed != null) {
+                NetworkSpeedText(networkSpeed, Modifier.padding(start = 10.dp))
+            }
             if (statusText.isNotBlank()) {
                 Text(
                     text = statusText,
@@ -793,27 +857,28 @@ private fun PlayerControls(
             Slider(
                 thumb = {},
                 track = { sliderState ->
-                    SliderDefaults.Track(
-                        sliderState = sliderState,
-                        enabled = durationMs > 0,
-                        colors = SliderDefaults.colors(
-                            activeTrackColor = PlayerAccent,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.35f),
-                        ),
-                        thumbTrackGapSize = 0.dp,
-                        drawStopIndicator = null,
-                    )
+                    val span = durationMs.coerceAtLeast(1L).toFloat()
+                    Box(
+                        Modifier.fillMaxWidth().height(8.dp)
+                            .background(Color.White.copy(alpha = 0.3f), CircleShape),
+                    ) {
+                        Spacer(
+                            Modifier.fillMaxHeight()
+                                .fillMaxWidth((bufferedPositionMs / span).coerceIn(0f, 1f))
+                                .background(Color.White.copy(alpha = 0.55f), CircleShape),
+                        )
+                        Spacer(
+                            Modifier.fillMaxHeight()
+                                .fillMaxWidth((sliderState.value / span).coerceIn(0f, 1f))
+                                .background(PlayerAccent, CircleShape),
+                        )
+                    }
                 },
                 value = currentPositionMs.coerceIn(0L, max(1L, durationMs)).toFloat(),
                 onValueChange = { onScrub(it.toLong()) },
                 onValueChangeFinished = onScrubFinished,
                 valueRange = 0f..max(1L, durationMs).toFloat(),
                 enabled = durationMs > 0,
-                colors = SliderDefaults.colors(
-                    thumbColor = PlayerAccent,
-                    activeTrackColor = PlayerAccent,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.35f),
-                ),
                 modifier = Modifier.weight(1f),
             )
             Text(
@@ -884,13 +949,30 @@ internal fun formatPlayerTime(timeMs: Long): String {
     }
 }
 
+private fun Player.isWaitingForBuffer(): Boolean =
+    playWhenReady && playbackState == Player.STATE_BUFFERING &&
+        playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+
 @UnstableApi
-private fun createPlayer(context: Context, candidate: MediaCandidate): ExoPlayer {
+private class PlaybackTransfer : TransferListener {
+    val bytes = AtomicLong()
+
+    override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+    override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+    override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+    override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+        if (isNetwork) bytes.addAndGet(bytesTransferred.toLong())
+    }
+}
+
+@UnstableApi
+private fun createPlayer(context: Context, candidate: MediaCandidate, transfer: PlaybackTransfer): ExoPlayer {
     val headers = buildMap {
         candidate.referer.takeIf(String::isNotBlank)?.let { put("Referer", it) }
         candidate.userAgent.takeIf(String::isNotBlank)?.let { put("User-Agent", it) }
     }
     val dataSourceFactory = DefaultHttpDataSource.Factory()
+        .setTransferListener(transfer)
         .setAllowCrossProtocolRedirects(true)
         .setDefaultRequestProperties(headers)
     return ExoPlayer.Builder(context)

@@ -29,6 +29,10 @@ struct PlayerView: View {
     @State private var showingSubtitleSettings = false
     @State private var subtitlecatPage: WebSheetPage?
     @State private var subtitleSourceText = ""
+    @State private var subtitleStatus = ""
+    @State private var subtitleStatusTask: Task<Void, Never>?
+    @State private var networkSpeed: String?
+    @State private var networkSpeedTask: Task<Void, Never>?
     @State private var status = ""
     @State private var isPlaying = false
     @State private var wantsPlayback = false
@@ -37,6 +41,7 @@ struct PlayerView: View {
     @State private var currentTime = 0.0
     @State private var duration = 0.0
     @State private var seekableRanges: [ClosedRange<Double>] = []
+    @State private var bufferedRanges: [ClosedRange<Double>] = []
     @State private var isScrubbing = false
     @State private var isDraggingSeek = false
     @State private var seekRevision = 0
@@ -143,6 +148,15 @@ struct PlayerView: View {
                     .transition(.opacity)
             }
 
+            if !pictureInPicture.isPresenting, !showControls, wantsPlayback, !isScrubbing,
+               !showingSubtitleSettings, networkSpeed != nil {
+                NetworkSpeedText(speed: networkSpeed)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(.leading, 22)
+                    .padding(.top, 18)
+                    .allowsHitTesting(false)
+            }
+
             subtitleSettingsDrawer
                 .allowsHitTesting(showingSubtitleSettings)
                 .zIndex(1)
@@ -203,6 +217,8 @@ struct PlayerView: View {
             pictureInPicture.stop()
             hideControlsTask?.cancel()
             seekFeedbackTask?.cancel()
+            subtitleStatusTask?.cancel()
+            networkSpeedTask?.cancel()
             seekRevision += 1
             wantsPlayback = false
             isHoldingSpeed = false
@@ -265,7 +281,11 @@ struct PlayerView: View {
                     }
                     .accessibilityLabel("关闭播放器")
 
-                    let playerStatus = pictureInPicture.errorMessage ?? status
+                    if wantsPlayback, !isScrubbing, networkSpeed != nil {
+                        NetworkSpeedText(speed: networkSpeed)
+                    }
+
+                    let playerStatus = pictureInPicture.errorMessage ?? (status.isEmpty ? subtitleStatus : status)
                     if !playerStatus.isEmpty {
                         Text(playerStatus)
                             .font(.caption)
@@ -315,6 +335,7 @@ struct PlayerView: View {
                             set: previewSeek
                         ),
                         range: playbackRange ?? 0...1,
+                        bufferedRanges: playbackRange == nil ? [] : bufferedRanges,
                         accentColor: playerAccentColor,
                         onEditingChanged: { editing in
                             if editing { beginScrubbing() }
@@ -644,6 +665,7 @@ struct PlayerView: View {
         currentTime = 0
         duration = 0
         seekableRanges = []
+        bufferedRanges = []
         isScrubbing = false
         isDraggingSeek = false
         item.audioTimePitchAlgorithm = .spectral
@@ -669,6 +691,12 @@ struct PlayerView: View {
                     refreshPlaybackTimeline()
                 }
             },
+            item.observe(\.loadedTimeRanges, options: [.initial, .new]) { observedItem, _ in
+                Task { @MainActor in
+                    guard player.currentItem === observedItem else { return }
+                    bufferedRanges = playbackRanges(observedItem.loadedTimeRanges)
+                }
+            },
             item.observe(\.seekableTimeRanges, options: [.new]) { observedItem, _ in
                 Task { @MainActor in
                     guard player.currentItem === observedItem else { return }
@@ -677,6 +705,7 @@ struct PlayerView: View {
             }
         ]
         player.replaceCurrentItem(with: item)
+        startNetworkSpeedSampling(item)
         player.volume = 1
         player.isMuted = false
         wantsPlayback = true
@@ -684,11 +713,60 @@ struct PlayerView: View {
         isPlaying = true
     }
 
+    private func startNetworkSpeedSampling(_ item: AVPlayerItem) {
+        networkSpeedTask?.cancel()
+        networkSpeed = nil
+        networkSpeedTask = Task { @MainActor in
+            var previous = speedSample(for: item)
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+                guard wantsPlayback, player.currentItem === item else {
+                    networkSpeed = nil
+                    previous = speedSample(for: item)
+                    continue
+                }
+                let current = speedSample(for: item)
+                networkSpeed = speedRate(previous: previous, current: current)
+                previous = current
+            }
+        }
+    }
+
+    private func speedSample(for item: AVPlayerItem) -> SpeedSample? {
+        guard let events = item.accessLog()?.events, let event = events.last else { return nil }
+        return SpeedSample(
+            eventCount: events.count,
+            bytes: event.numberOfBytesTransferred,
+            observedBitrate: event.observedBitrate,
+            time: CACurrentMediaTime()
+        )
+    }
+
+    private func speedRate(previous: SpeedSample?, current: SpeedSample?) -> String? {
+        guard let current else { return nil }
+        if current.observedBitrate > 0 {
+            let amount = ByteCountFormatter.string(
+                fromByteCount: Int64(current.observedBitrate / 8),
+                countStyle: .decimal
+            )
+            return "\(amount)/s"
+        }
+        guard let previous, previous.eventCount == current.eventCount,
+              current.bytes >= previous.bytes, current.time > previous.time else { return nil }
+        let rate = Int64(Double(current.bytes - previous.bytes) / (current.time - previous.time))
+        let amount = rate == 0 ? "0 B" : ByteCountFormatter.string(fromByteCount: rate, countStyle: .decimal)
+        return "\(amount)/s"
+    }
+
     private func refreshPlaybackTimeline() {
         guard let item = player.currentItem else { return }
         let itemDuration = item.duration.seconds
         duration = itemDuration.isFinite && itemDuration > 0 ? itemDuration : 0
-        seekableRanges = item.seekableTimeRanges.compactMap { value in
+        seekableRanges = playbackRanges(item.seekableTimeRanges)
+    }
+
+    private func playbackRanges(_ values: [NSValue]) -> [ClosedRange<Double>] {
+        values.compactMap { value in
             let range = value.timeRangeValue
             let start = range.start.seconds
             let end = CMTimeRangeGetEnd(range).seconds
@@ -741,6 +819,7 @@ struct PlayerView: View {
             setHoldingSpeed(false)
             player.pause()
             isPlaying = false
+            networkSpeed = nil
             showControls = true
             hideControlsTask?.cancel()
         } else {
@@ -933,10 +1012,10 @@ struct PlayerView: View {
             if applySubtitle(text, label: url.lastPathComponent) {
                 selectedOnlineSubtitleURL = nil
             } else {
-                status = "没有解析到有效字幕"
+                showSubtitleStatus("没有解析到有效字幕", autoHide: true)
             }
         } catch {
-            status = "字幕导入失败: \(error.localizedDescription)"
+            showSubtitleStatus("字幕导入失败: \(error.localizedDescription)", autoHide: true)
         }
     }
 
@@ -956,7 +1035,10 @@ struct PlayerView: View {
         subtitleSourceText = text
         updateSubtitle(at: currentTime)
         if let label {
-            status = "已载入 \(cues.count) 条字幕 (\(label))"
+            showSubtitleStatus("已载入 \(cues.count) 条字幕 (\(label))", autoHide: true)
+        } else {
+            subtitleStatusTask?.cancel()
+            subtitleStatus = ""
         }
         return true
     }
@@ -969,8 +1051,21 @@ struct PlayerView: View {
         subtitleText = ""
         selectedOnlineSubtitleURL = nil
         cues = []
-        status = "字幕已关闭"
+        showSubtitleStatus("字幕已关闭", autoHide: true)
         keepControlsVisibleForInteraction()
+    }
+
+    private func showSubtitleStatus(_ message: String, autoHide: Bool = false) {
+        subtitleStatusTask?.cancel()
+        subtitleStatus = message
+        guard autoHide else { return }
+        subtitleStatusTask = Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                if subtitleStatus == message { subtitleStatus = "" }
+            }
+        }
     }
 
     private func adjustOffset(_ delta: TimeInterval) {
@@ -979,7 +1074,7 @@ struct PlayerView: View {
             cues = loadSharedSubtitles(subtitleSourceText, into: subtitleTimeline)
             updateSubtitle(at: currentTime)
         }
-        status = String(format: "字幕偏移 %.1fs", subtitleOffset)
+        showSubtitleStatus(String(format: "字幕偏移 %.1fs", subtitleOffset), autoHide: true)
     }
 
     private func toggleControlsVisibility() {
@@ -1149,9 +1244,32 @@ private struct PlayerGlassSurface<SurfaceShape: Shape>: ViewModifier {
     }
 }
 
+private struct SpeedSample {
+    let eventCount: Int
+    let bytes: Int64
+    let observedBitrate: Double
+    let time: TimeInterval
+}
+
+private struct NetworkSpeedText: View {
+    let speed: String?
+
+    var body: some View {
+        if let speed {
+            Text(speed)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.white.opacity(0.76))
+                .shadow(color: .black.opacity(0.8), radius: 2, y: 1)
+                .lineLimit(1)
+                .padding(.leading, 8)
+        }
+    }
+}
+
 struct PlayerProgressBar: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
+    let bufferedRanges: [ClosedRange<Double>]
     let accentColor: Color
     let onEditingChanged: (Bool) -> Void
     @Environment(\.isEnabled) private var isEnabled
@@ -1162,6 +1280,14 @@ struct PlayerProgressBar: View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.3))
+                ForEach(bufferedRanges.indices, id: \.self) { index in
+                    let start = fraction(at: bufferedRanges[index].lowerBound)
+                    let end = fraction(at: bufferedRanges[index].upperBound)
+                    Capsule()
+                        .fill(.white.opacity(0.55))
+                        .frame(width: geometry.size.width * (end - start))
+                        .offset(x: geometry.size.width * start)
+                }
                 Capsule()
                     .fill(accentColor)
                     .frame(width: geometry.size.width * progressFraction)
@@ -1221,9 +1347,13 @@ struct PlayerProgressBar: View {
     }
 
     private var progressFraction: CGFloat {
+        fraction(at: value)
+    }
+
+    private func fraction(at time: Double) -> CGFloat {
         let span = range.upperBound - range.lowerBound
         guard span > 0 else { return 0 }
-        return CGFloat(min(1, max(0, (value - range.lowerBound) / span)))
+        return CGFloat(min(1, max(0, (time - range.lowerBound) / span)))
     }
 
 }
