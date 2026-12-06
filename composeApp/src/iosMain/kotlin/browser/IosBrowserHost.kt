@@ -129,7 +129,12 @@ class IosBrowserHost {
         controllers[workspace.tabs.value.selectedId]?.reload()
     }
     fun stopLoading() { controllers[workspace.tabs.value.selectedId]?.stopLoading() }
-    fun requestSniff() = workspace.activeSession.requestSniff()
+    fun requestSniff() {
+        // A visible browser can be tapped before the scene observer catches up. An explicit
+        // sniff request must not be discarded because the last applied activity was stale.
+        activity.value = true
+        workspace.activeSession.requestSniff()
+    }
     fun dismissCandidates() = workspace.activeSession.dismissCandidateSheet()
     fun clearCandidates() = workspace.activeSession.clearCandidates()
     fun stopSniffing() = workspace.stopAllSniffing()
