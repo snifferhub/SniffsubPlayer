@@ -18,17 +18,16 @@ struct PlayerView: View {
     @StateObject private var pictureInPicture = PlayerPictureInPicture()
     @State private var timeObserver: Any?
     @State private var itemObservations: [NSKeyValueObservation] = []
-    @State private var cues: [SubtitleCue] = []
-    @State private var subtitleTimeline = SubtitleTimeline()
+    @State private var subtitleTimeObserver: Any?
+    @State private var subtitleTimeline: SubtitleTimeline?
     @State private var subtitleText = ""
-    @State private var subtitleOffset = 0.0
+    @State private var subtitleOffsetMs: Int64 = 0
     @State private var subtitleSize = 30.0
     @State private var subtitleBottom = 38.0
     @State private var showingSubtitleImporter = false
     @State private var showingSubtitleSearch = false
     @State private var showingSubtitleSettings = false
     @State private var subtitlecatPage: WebSheetPage?
-    @State private var subtitleSourceText = ""
     @State private var subtitleStatus = ""
     @State private var subtitleStatusTask: Task<Void, Never>?
     @State private var networkSpeed: String?
@@ -189,6 +188,7 @@ struct PlayerView: View {
             wantsPlayback = false
             isPlaying = false
             if duration > 0 { currentTime = duration }
+            updateSubtitle(at: currentTime)
             setHoldingSpeed(false)
             showControls = true
             hideControlsTask?.cancel()
@@ -210,6 +210,7 @@ struct PlayerView: View {
             configureAudioSession()
             configurePlayer()
             addTimeObserver()
+            updateSubtitleObserver()
             scheduleControlsAutoHide()
         }
         .onDisappear {
@@ -227,6 +228,7 @@ struct PlayerView: View {
                 player.removeTimeObserver(timeObserver)
             }
             timeObserver = nil
+            updateSubtitleObserver()
             itemObservations.forEach { $0.invalidate() }
             itemObservations.removeAll()
             player.replaceCurrentItem(with: nil)
@@ -432,13 +434,13 @@ struct PlayerView: View {
             Button(action: turnOffSubtitles) {
                 Label("关闭字幕", systemImage: "captions.bubble")
             }
-            .disabled(cues.isEmpty && !allowsAutomaticSubtitleSelection && downloadingSubtitleURL == nil)
+            .disabled(subtitleTimeline == nil && !allowsAutomaticSubtitleSelection && downloadingSubtitleURL == nil)
         } label: {
-            playbackMenuIcon(cues.isEmpty ? "captions.bubble" : "captions.bubble.fill")
+            playbackMenuIcon(subtitleTimeline == nil ? "captions.bubble" : "captions.bubble.fill")
         }
         .simultaneousGesture(TapGesture().onEnded { hideControlsTask?.cancel() })
         .accessibilityLabel("字幕")
-        .accessibilityValue(cues.isEmpty ? "关闭" : "开启")
+        .accessibilityValue(subtitleTimeline == nil ? "关闭" : "开启")
     }
 
     private func playbackMenuIcon(_ symbol: String) -> some View {
@@ -487,13 +489,7 @@ struct PlayerView: View {
 
             ScrollView {
                 VStack(spacing: 12) {
-                    Stepper {
-                        LabeledContent("同步", value: String(format: "%+.1f 秒", subtitleOffset))
-                    } onIncrement: {
-                        adjustOffset(0.5)
-                    } onDecrement: {
-                        adjustOffset(-0.5)
-                    }
+                    subtitleSyncControls
                     Divider()
                     LabeledContent("字号") {
                         Slider(value: $subtitleSize, in: 18...56, step: 1)
@@ -522,6 +518,42 @@ struct PlayerView: View {
         ))
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, closeSubtitleSettings)
+    }
+
+    private var subtitleOffsetLabel: String {
+        guard subtitleOffsetMs != 0 else { return "0.0 秒" }
+        let direction = subtitleOffsetMs < 0 ? "提前" : "延后"
+        let seconds = String(format: "%.1f", Double(abs(subtitleOffsetMs)) / 1000)
+        return "\(direction) \(seconds) 秒"
+    }
+
+    private var subtitleSyncControls: some View {
+        VStack(spacing: 4) {
+            HStack {
+                Text("同步")
+                Spacer()
+                Button {
+                    setSubtitleOffset(0)
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .frame(width: 44, height: 44)
+                }
+                .tint(playerAccentColor)
+                .disabled(subtitleOffsetMs == 0)
+                .accessibilityLabel("重置字幕同步")
+            }
+            HStack(spacing: 8) {
+                SubtitleStepButton(title: "提前") { adjustOffset(by: -$0) }
+                    .accessibilityValue(subtitleOffsetLabel)
+                Text(subtitleOffsetLabel)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity)
+                SubtitleStepButton(title: "延后") { adjustOffset(by: $0) }
+                    .accessibilityValue(subtitleOffsetLabel)
+            }
+        }
     }
 
     private func closeSubtitleSettings() {
@@ -788,7 +820,22 @@ struct PlayerView: View {
             if isPlaying && !wasPlaying {
                 scheduleControlsAutoHide()
             }
-            updateSubtitle(at: currentTime)
+        }
+    }
+
+    private func updateSubtitleObserver() {
+        guard timeObserver != nil, subtitleTimeline != nil else {
+            if let subtitleTimeObserver {
+                player.removeTimeObserver(subtitleTimeObserver)
+                self.subtitleTimeObserver = nil
+            }
+            return
+        }
+        guard subtitleTimeObserver == nil else { return }
+        let interval = CMTime(value: 1, timescale: 20)
+        subtitleTimeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
+            guard !isScrubbing, time.seconds.isFinite else { return }
+            updateSubtitle(at: time.seconds)
         }
     }
 
@@ -818,6 +865,7 @@ struct PlayerView: View {
             wantsPlayback = false
             setHoldingSpeed(false)
             player.pause()
+            refreshSubtitle()
             isPlaying = false
             networkSpeed = nil
             showControls = true
@@ -991,8 +1039,18 @@ struct PlayerView: View {
         }
     }
 
+    private func refreshSubtitle() {
+        let seconds = player.currentTime().seconds
+        updateSubtitle(at: isScrubbing || !seconds.isFinite ? currentTime : seconds)
+    }
+
     private func updateSubtitle(at seconds: TimeInterval) {
-        subtitleText = subtitleTimeline.textAt(positionMs: SubtitleParser.milliseconds(seconds))
+        guard let subtitleTimeline else { return }
+        let text = subtitleTimeline.textAt(
+            positionMs: SubtitleParser.milliseconds(seconds),
+            offsetMs: subtitleOffsetMs
+        )
+        if text != subtitleText { subtitleText = text }
     }
 
     private func importSubtitle(_ result: Result<[URL], Error>) {
@@ -1019,23 +1077,15 @@ struct PlayerView: View {
         }
     }
 
-    private func loadSharedSubtitles(_ text: String, into timeline: SubtitleTimeline) -> [SubtitleCue] {
-        timeline.load(text: text, offsetMs: SubtitleParser.milliseconds(subtitleOffset)).map {
-            SubtitleCue(start: Double($0.startMs) / 1000, end: Double($0.endMs) / 1000, text: $0.text)
-        }
-    }
-
     private func applySubtitle(_ text: String, label: String?) -> Bool {
-        let timeline = SubtitleTimeline()
-        let parsedCues = loadSharedSubtitles(text, into: timeline)
-        guard !parsedCues.isEmpty else { return false }
+        let timeline = SubtitleTimeline(text: text)
+        guard timeline.cueCount > 0 else { return false }
 
         subtitleTimeline = timeline
-        cues = parsedCues
-        subtitleSourceText = text
-        updateSubtitle(at: currentTime)
+        updateSubtitleObserver()
+        refreshSubtitle()
         if let label {
-            showSubtitleStatus("已载入 \(cues.count) 条字幕 (\(label))", autoHide: true)
+            showSubtitleStatus("已载入 \(timeline.cueCount) 条字幕 (\(label))", autoHide: true)
         } else {
             subtitleStatusTask?.cancel()
             subtitleStatus = ""
@@ -1046,11 +1096,10 @@ struct PlayerView: View {
     private func turnOffSubtitles() {
         allowsAutomaticSubtitleSelection = false
         manualSubtitleTask?.cancel()
-        subtitleTimeline = SubtitleTimeline()
-        subtitleSourceText = ""
+        subtitleTimeline = nil
+        updateSubtitleObserver()
         subtitleText = ""
         selectedOnlineSubtitleURL = nil
-        cues = []
         showSubtitleStatus("字幕已关闭", autoHide: true)
         keepControlsVisibleForInteraction()
     }
@@ -1068,13 +1117,18 @@ struct PlayerView: View {
         }
     }
 
-    private func adjustOffset(_ delta: TimeInterval) {
-        subtitleOffset += delta
-        if !subtitleSourceText.isEmpty {
-            cues = loadSharedSubtitles(subtitleSourceText, into: subtitleTimeline)
-            updateSubtitle(at: currentTime)
+    private func adjustOffset(by deltaMs: Int64) {
+        guard showingSubtitleSettings else { return }
+        let next = subtitleOffsetMs + deltaMs
+        if (subtitleOffsetMs < 0 && next >= 0) || (subtitleOffsetMs > 0 && next <= 0) {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }
-        showSubtitleStatus(String(format: "字幕偏移 %.1fs", subtitleOffset), autoHide: true)
+        setSubtitleOffset(next)
+    }
+
+    private func setSubtitleOffset(_ offsetMs: Int64) {
+        subtitleOffsetMs = offsetMs
+        refreshSubtitle()
     }
 
     private func toggleControlsVisibility() {
@@ -1223,6 +1277,49 @@ struct PlayerView: View {
             return String(format: "%02d:%02d:%02d", h, m, s)
         }
         return String(format: "%02d:%02d", m, s)
+    }
+}
+
+private struct SubtitleStepButton: View {
+    let title: String
+    let step: (Int64) -> Void
+    @State private var didRepeat = false
+
+    var body: some View {
+        Button(title) {
+            if !didRepeat { step(100) }
+            didRepeat = false
+        }
+        .buttonStyle(RepeatStyle(didRepeat: $didRepeat, step: step))
+        .accessibilityLabel("字幕\(title) 0.1 秒")
+    }
+
+    private struct RepeatStyle: ButtonStyle {
+        @Environment(\.scenePhase) private var scenePhase
+        @Binding var didRepeat: Bool
+        let step: (Int64) -> Void
+
+        func makeBody(configuration: Configuration) -> some View {
+            let pressed = configuration.isPressed && scenePhase == .active
+            configuration.label
+                .font(.body.weight(.medium))
+                .frame(minWidth: 64, minHeight: 44)
+                .background(.primary.opacity(pressed ? 0.18 : 0.08), in: Capsule())
+                .contentShape(Capsule())
+                .task(id: pressed) { @MainActor in
+                    guard pressed else { return }
+                    didRepeat = false
+                    let start = ContinuousClock.now
+                    do {
+                        try await Task.sleep(for: .milliseconds(400))
+                        while !Task.isCancelled {
+                            didRepeat = true
+                            step(start.duration(to: .now) >= .milliseconds(1500) ? 500 : 100)
+                            try await Task.sleep(for: .milliseconds(150))
+                        }
+                    } catch { return }
+                }
+        }
     }
 }
 

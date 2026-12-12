@@ -103,14 +103,37 @@ private fun addOffsetAndClamp(value: Long, offsetMs: Long): Long {
     return shifted.coerceAtLeast(0L)
 }
 
-/** Swift and Kotlin callers use the same exclusive end boundary and overlap policy. */
-class SubtitleTimeline {
-    private var cues: List<SubtitleCue> = emptyList()
+class SubtitleTimeline(text: String) {
+    private val cues = parseSubtitles(text)
+    val cueCount: Int get() = cues.size
 
-    fun load(text: String, offsetMs: Long = 0): List<SubtitleCue> {
-        cues = parseSubtitles(text, offsetMs)
-        return cues
+    // The latest end through each index stays ordered even when cues overlap.
+    private val latestEndMs = LongArray(cues.size).also { ends ->
+        var latest = 0L
+        cues.forEachIndexed { index, cue ->
+            latest = maxOf(latest, cue.endMs)
+            ends[index] = latest
+        }
     }
 
-    fun textAt(positionMs: Long): String = subtitleAt(cues, positionMs)
+    fun textAt(positionMs: Long, offsetMs: Long): String {
+        // A positive offset delays display. Before the first cue, keep the screen blank.
+        val timeMs = positionMs - offsetMs
+        if (timeMs < 0) return ""
+
+        var low = 0
+        var high = cues.size
+        while (low < high) {
+            val mid = low + (high - low) / 2
+            if (latestEndMs[mid] <= timeMs) low = mid + 1 else high = mid
+        }
+        // The first candidate has not ended. Only overlapping cues need merging.
+        var end = low
+        while (end < cues.size && cues[end].startMs <= timeMs) end++
+        return when (end - low) {
+            0 -> ""
+            1 -> cues[low].text
+            else -> subtitleAt(cues.subList(low, end), timeMs)
+        }
+    }
 }

@@ -22,13 +22,6 @@ enum PlayerAccentColor {
 
 }
 
-struct SubtitleCue: Identifiable, Hashable {
-    let id = UUID()
-    let start: TimeInterval
-    let end: TimeInterval
-    let text: String
-}
-
 struct OnlineSubtitle: Identifiable, Hashable, Decodable {
     let id = UUID()
     let name: String
