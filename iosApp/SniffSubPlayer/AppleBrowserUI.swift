@@ -62,61 +62,104 @@ private struct NativeBrowserView: UIViewControllerRepresentable {
 private struct BrowserAddressField: View {
     @ObservedObject var model: AppleBrowserModel
     let displayAddress: String
-    @FocusState.Binding var isFocused: Bool
+    @Binding var isFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var pressed = false
+    @State private var highlighted = false
     @State private var address = ""
 
+    private var fade: Animation? {
+        reduceMotion ? nil : .easeInOut(duration: 0.16)
+    }
+
     var body: some View {
-        HStack(spacing: 2) {
+        ZStack {
+            Button {
+                address = model.currentURL
+                isFocused = true
+            } label: {
+                Text(displayAddress.isEmpty ? "搜索或输入网址" : displayAddress)
+                    .font(.subheadline)
+                    .foregroundStyle(displayAddress.isEmpty ? .secondary : .primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 36)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .simultaneousGesture(DragGesture(minimumDistance: 0).updating($pressed) { _, state, _ in
+                state = true
+            })
+            .offset(x: isFocused && !reduceMotion ? -6 : 0)
+            .opacity(isFocused ? 0 : 1)
+            .animation(fade, value: isFocused)
+            .allowsHitTesting(!isFocused)
+            .accessibilityHidden(isFocused)
+            .accessibilityLabel("网址或搜索关键词")
+            .accessibilityValue(displayAddress)
+
+            AddressEditor(text: $address, focused: $isFocused, submit: submit)
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.leading, 32)
+                .padding(.trailing, 36)
+                .opacity(isFocused ? 1 : 0)
+                .animation(fade, value: isFocused)
+                .allowsHitTesting(isFocused)
+                .accessibilityHidden(!isFocused)
+        }
+        .frame(height: 44)
+        .overlay(alignment: .leading) {
             Image(systemName: "magnifyingglass")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .frame(width: 32)
+                .allowsHitTesting(false)
                 .accessibilityHidden(true)
-            TextField("搜索或输入网址", text: $address)
-                .font(.subheadline)
-                .multilineTextAlignment(isFocused ? .leading : .center)
-                .keyboardType(.webSearch)
-                .textContentType(.URL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.go)
-                .focused($isFocused)
-                .onSubmit(submit)
-                .accessibilityLabel("网址或搜索关键词")
-            if isFocused && !address.isEmpty {
-                Button { address = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                        .frame(width: 32, height: 44)
-                }
-                .accessibilityLabel("清空地址")
-            } else if !model.currentURL.isEmpty {
-                Button {
-                    if model.state.loading { model.host.stopLoading() }
-                    else { model.host.reload() }
-                } label: {
-                    Image(systemName: model.state.loading ? "xmark" : "arrow.clockwise")
-                        .frame(width: 32, height: 44)
-                }
-                .accessibilityLabel(model.state.loading ? "停止加载" : "重新加载")
-            }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, model.currentURL.isEmpty && !isFocused ? 12 : 4)
-        .frame(height: 44)
+        .overlay(alignment: .trailing) {
+            Group {
+                if isFocused {
+                    Button { address = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 36, height: 44)
+                    }
+                    .accessibilityLabel("清空地址")
+                    .opacity(address.isEmpty ? 0 : 1)
+                    .disabled(address.isEmpty)
+                    .animation(fade, value: address.isEmpty)
+                } else if !model.currentURL.isEmpty {
+                    Button {
+                        if model.state.loading { model.host.stopLoading() }
+                        else { model.host.reload() }
+                    } label: {
+                        Image(systemName: model.state.loading ? "xmark" : "arrow.clockwise")
+                            .frame(width: 36, height: 44)
+                    }
+                    .accessibilityLabel(model.state.loading ? "停止加载" : "重新加载")
+                }
+            }
+            .animation(fade, value: isFocused)
+        }
         .modifier(ToolbarCapsule())
         .overlay {
             AddressLoadingRing(progress: model.state.progress, isLoading: model.state.loading)
                 .id(model.tabs.selectedId)
                 .frame(height: ToolbarCapsule.height)
+                .opacity(isFocused ? 0.4 : 1)
+                .animation(fade, value: isFocused)
                 .allowsHitTesting(false)
         }
-        .animation(.easeInOut(duration: 0.18), value: isFocused)
-        .onAppear { address = displayAddress }
-        .onChange(of: displayAddress) { _ in
-            if !isFocused { address = displayAddress }
+        .overlay {
+            Capsule().fill(.primary.opacity(highlighted ? 0.055 : 0))
+                .frame(height: ToolbarCapsule.height)
+                .allowsHitTesting(false)
         }
-        .onChange(of: isFocused) { focused in
-            address = focused ? model.currentURL : displayAddress
+        .scaleEffect(highlighted && !reduceMotion ? 0.985 : 1)
+        .onChange(of: pressed) { down in
+            // Don't apply the short press animation to the toolbar's expansion on release.
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.08)) { highlighted = down }
         }
     }
 
@@ -128,46 +171,101 @@ private struct BrowserAddressField: View {
     }
 }
 
+// Keep one native editor alive so toolbar animations never recreate the selection or keyboard.
+private struct AddressEditor: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var focused: Bool
+    let submit: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextField {
+        let field = UITextField()
+        field.placeholder = "搜索或输入网址"
+        field.accessibilityLabel = "网址或搜索关键词"
+        field.font = .preferredFont(forTextStyle: .subheadline)
+        field.adjustsFontForContentSizeCategory = true
+        field.keyboardType = .webSearch
+        field.textContentType = .URL
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.returnKeyType = .go
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.delegate = context.coordinator
+        field.addTarget(context.coordinator, action: #selector(Coordinator.changed), for: .editingChanged)
+        return field
+    }
+
+    func updateUIView(_ field: UITextField, context: Context) {
+        context.coordinator.editor = self
+        if field.text != text { field.text = text }
+        if focused && !field.isFirstResponder {
+            if field.becomeFirstResponder() {
+                field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
+            }
+        } else if !focused && field.isFirstResponder {
+            field.resignFirstResponder()
+        }
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var editor: AddressEditor
+        init(_ editor: AddressEditor) { self.editor = editor }
+
+        @objc func changed(_ field: UITextField) {
+            editor.text = field.text ?? ""
+        }
+
+        func textFieldDidEndEditing(_ textField: UITextField) {
+            if editor.focused { editor.focused = false }
+        }
+
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            editor.submit()
+            return false
+        }
+    }
+}
+
 private struct AddressLoadingRing: View {
     let progress: Double
     let isLoading: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var displayedProgress = 0.0
     @State private var isVisible = false
+    @State private var finishing = false
 
-    private let colors = LinearGradient(
-        colors: [.cyan, .blue, .purple, .pink, .orange],
-        startPoint: .bottomLeading,
-        endPoint: .topTrailing
-    )
+    private var loadingProgress: Double { min(max(progress, 0), 0.98) }
 
     var body: some View {
-        ZStack {
-            AddressProgressPath()
-                .trim(from: 0, to: displayedProgress)
-                .stroke(colors, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                .opacity(0.75)
-
-            AddressProgressPath()
-                .trim(from: max(0, displayedProgress - 0.08), to: displayedProgress)
-                .stroke(colors, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                .shadow(color: .pink.opacity(0.6), radius: 3)
-        }
-        .opacity(isVisible ? 1 : 0)
+        AddressProgressStroke(
+            progress: displayedProgress,
+            moving: isVisible && isLoading && !reduceMotion && scenePhase == .active
+        )
+        .opacity(isVisible ? (finishing ? 1 : 0.82) : 0)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("网页加载进度")
         .accessibilityValue(Text(progress, format: .percent.precision(.fractionLength(0))))
         .accessibilityHidden(!isVisible)
-        .onChange(of: progress) { value in
-            guard isLoading, isVisible else { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                displayedProgress = max(displayedProgress, min(value, 0.98))
+        .onChange(of: progress) { _ in
+            guard isLoading else { return }
+            // A second navigation can reset progress without toggling isLoading.
+            withAnimation(reduceMotion || !isVisible ? nil : .easeOut(duration: 0.18)) {
+                displayedProgress = loadingProgress
             }
         }
         .task(id: isLoading) {
             if isLoading {
-                displayedProgress = max(0, min(progress, 0.98))
+                finishing = false
+                withAnimation(isVisible && !reduceMotion ? .easeOut(duration: 0.15) : nil) {
+                    displayedProgress = loadingProgress
+                }
+                guard !isVisible else { return }
+                // Fast loads finish before the ring appears.
+                do { try await Task.sleep(for: .milliseconds(135)) } catch { return }
+                guard !Task.isCancelled else { return }
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
                     isVisible = true
                 }
@@ -176,21 +274,118 @@ private struct AddressLoadingRing: View {
 
             guard isVisible else { return }
             if progress >= 1, !reduceMotion {
-                withAnimation(.easeOut(duration: 0.18)) { displayedProgress = 1 }
-                do { try await Task.sleep(nanoseconds: 180_000_000) }
-                catch { return }
+                withAnimation(.easeOut(duration: 0.15)) {
+                    displayedProgress = 1
+                    finishing = true
+                }
+                do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
             }
             guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: finishing ? 0.2 : 0.12)) {
                 isVisible = false
             }
         }
     }
 }
 
+private struct AddressProgressStroke: View, Animatable {
+    var progress: CGFloat
+    let moving: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    private static let colors: [Color] = [
+        Color(red: 0.41, green: 0.87, blue: 1),
+        Color(red: 0.36, green: 0.62, blue: 1),
+        Color(red: 0.58, green: 0.46, blue: 1),
+        Color(red: 0.91, green: 0.65, blue: 0.75),
+        Color(red: 1, green: 0.71, blue: 0.53)
+    ]
+
+    var body: some View {
+        let path = AddressProgressPath()
+        ZStack {
+            path.trim(from: 0, to: progress)
+                .stroke(
+                    LinearGradient(colors: Self.colors, startPoint: .bottomLeading, endPoint: .topTrailing),
+                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
+                )
+                .opacity(moving ? 0.68 : 1)
+
+            if moving {
+                AddressHighlight(progress: progress)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: moving)
+    }
+}
+
+private struct AddressHighlight: View {
+    let progress: CGFloat
+    @State private var lapStart = Date.now
+
+    var body: some View {
+        GeometryReader { geometry in
+            let size = geometry.size
+            let perimeter = AddressProgressPath.perimeter(size)
+            let lit = perimeter * progress
+            let tail = min(84, lit * 0.65)
+            let path = AddressProgressPath().path(in: CGRect(origin: .zero, size: size))
+
+            TimelineView(.animation(minimumInterval: 1.0 / 60)) { frame in
+                // Measure in points, not fractions of a changing width or loading percentage.
+                let elapsed = max(0, frame.date.timeIntervalSince(lapStart))
+                let head = elapsed * 260
+                Canvas { context, _ in
+                    guard lit > 0 else { return }
+                    if lit < 56 {
+                        context.opacity = 0.65 + 0.3 * sin(elapsed * 5)
+                        context.stroke(path.trimmedPath(from: 0, to: progress),
+                                       with: .color(.cyan), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        return
+                    }
+
+                    // Reuse each small arc for the colored halo and its brighter core.
+                    let segments = 20
+                    for i in 0..<segments {
+                        let t = CGFloat(i + 1) / CGFloat(segments)
+                        let tip = CGFloat(head) - tail * (1 - t)
+                        let start = max(0, tip - tail / CGFloat(segments))
+                        let end = min(lit, tip)
+                        guard end > start else { continue }
+                        let segment = path.trimmedPath(from: start / perimeter, to: end / perimeter)
+                        let hue = (0.54 + 0.52 * t).truncatingRemainder(dividingBy: 1)
+                        let color = Color(hue: hue, saturation: 0.55, brightness: 1)
+                        context.stroke(segment, with: .color(color.opacity(0.12 * t)),
+                                       style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                        context.stroke(segment, with: .color(color.opacity(t)),
+                                       style: StrokeStyle(lineWidth: 1.25 + t, lineCap: .round))
+                    }
+                }
+                .onChange(of: lit >= 56 && head >= lit + tail) { finished in
+                    if finished { lapStart = frame.date }
+                }
+            }
+        }
+    }
+}
+
 private struct AddressProgressPath: Shape {
+    private static let inset: CGFloat = 1.25
+
+    static func perimeter(_ size: CGSize) -> CGFloat {
+        let diameter = size.height - 2 * inset
+        guard size.width >= size.height, diameter > 0 else { return 0 }
+        return 2 * (size.width - size.height) + .pi * diameter
+    }
+
     func path(in rect: CGRect) -> Path {
-        let bounds = rect.insetBy(dx: 1.25, dy: 1.25)
+        let bounds = rect.insetBy(dx: Self.inset, dy: Self.inset)
         let radius = bounds.height / 2
         guard radius > 0, bounds.width >= bounds.height else { return Path() }
 
@@ -213,7 +408,8 @@ struct AppleBrowserScreen: View {
     let onOpenCandidate: (ComposeApp.MediaCandidate) -> Void
     @State private var sheet: BrowserSheet?
     @State private var pendingCandidate: ComposeApp.MediaCandidate?
-    @FocusState private var addressFocused: Bool
+    @State private var addressFocused = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum BrowserSheet: String, Identifiable {
         case tabs, bookmarks
@@ -298,62 +494,65 @@ struct AppleBrowserScreen: View {
             GeometryReader { geometry in
                 let wide = geometry.size.width >= 640
                 let editingCompact = !wide && addressFocused
-                HStack(spacing: wide ? 8 : 4) {
-                    if !editingCompact {
-                        HStack(spacing: 0) {
-                            iconButton("后退", "chevron.backward") { model.host.goBack() }
-                                .disabled(!model.state.canGoBack)
-                            if wide {
-                                iconButton("前进", "chevron.forward") { model.host.goForward() }
-                                    .disabled(!model.state.canGoForward)
-                            }
-                        }
-                        .modifier(ToolbarCapsule())
-                        .transition(.move(edge: .leading).combined(with: .opacity))
+                HStack(spacing: wide ? 8 : 0) {
+                    HStack(spacing: 0) {
+                        iconButton("后退", "chevron.backward") { model.host.goBack() }
+                            .disabled(!model.state.canGoBack)
                         if wide {
-                            playButton.modifier(ToolbarCapsule())
-                                .transition(.move(edge: .leading).combined(with: .opacity))
-                            Spacer(minLength: 0)
+                            iconButton("前进", "chevron.forward") { model.host.goForward() }
+                                .disabled(!model.state.canGoForward)
                         }
+                    }
+                    .modifier(ToolbarCapsule())
+                    .padding(.trailing, wide ? 0 : 4)
+                    .modifier(AddressToolbarSlot(hidden: editingCompact, edge: .leading))
+
+                    if wide {
+                        playButton.modifier(ToolbarCapsule())
+                        Spacer(minLength: 0)
                     }
                     BrowserAddressField(
                         model: model,
                         displayAddress: displayAddress,
                         isFocused: $addressFocused
                     )
-                        .frame(maxWidth: wide ? min(600, geometry.size.width * 0.44) : .infinity)
-                    if editingCompact {
+                    .frame(maxWidth: wide ? min(600, geometry.size.width * 0.44) : .infinity)
+                    if wide { Spacer(minLength: 0) }
+                    HStack(spacing: 0) {
+                        if wide {
+                            if let url = shareURL {
+                                ShareLink(item: url) { toolbarIcon("square.and.arrow.up") }
+                                    .accessibilityLabel("分享网页")
+                            } else {
+                                toolbarIcon("square.and.arrow.up")
+                                    .foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
+                            }
+                        } else {
+                            playButton
+                        }
+                        iconButton("新建标签页", "plus") { model.host.addTab() }
+                        if wide {
+                            iconButton("标签页概览", "square.on.square") { sheet = .tabs }
+                        }
+                        toolsMenu(wide: wide)
+                    }
+                    .modifier(ToolbarCapsule())
+                    .padding(.leading, wide ? 0 : 4)
+                    .modifier(AddressToolbarSlot(hidden: editingCompact, edge: .trailing))
+
+                    if !wide {
                         Button("完成") { addressFocused = false }
                             .padding(.horizontal, 6)
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
-                    } else {
-                        if wide { Spacer(minLength: 0) }
-                        HStack(spacing: 0) {
-                            if wide {
-                                if let url = shareURL {
-                                    ShareLink(item: url) { toolbarIcon("square.and.arrow.up") }
-                                        .accessibilityLabel("分享网页")
-                                } else {
-                                    toolbarIcon("square.and.arrow.up")
-                                        .foregroundStyle(.tertiary)
-                                        .accessibilityHidden(true)
-                                }
-                            } else {
-                                playButton
-                            }
-                            iconButton("新建标签页", "plus") { model.host.addTab() }
-                            if wide {
-                                iconButton("标签页概览", "square.on.square") { sheet = .tabs }
-                            }
-                            toolsMenu(wide: wide)
-                        }
-                        .modifier(ToolbarCapsule())
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .padding(.leading, 4)
+                            .modifier(AddressToolbarSlot(hidden: !editingCompact, edge: .trailing))
                     }
                 }
                 .padding(.horizontal, wide ? 12 : 6)
                 .frame(maxHeight: .infinity)
-                .animation(.spring(response: 0.3, dampingFraction: 0.9), value: editingCompact)
+                .animation(reduceMotion ? nil : .spring(response: editingCompact ? 0.34 : 0.28,
+                                                        dampingFraction: 0.88), value: editingCompact)
             }
             .frame(height: 48)
             if model.tabs.tabs.count > 1 {
@@ -617,6 +816,23 @@ struct AppleBrowserScreen: View {
         }
     }
 
+}
+
+private struct AddressToolbarSlot: ViewModifier {
+    let hidden: Bool
+    let edge: HorizontalEdge
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .fixedSize(horizontal: true, vertical: false)
+            .opacity(hidden ? 0 : 1)
+            .offset(x: hidden && !reduceMotion ? (edge == .leading ? -10 : 10) : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: hidden ? 0.14 : 0.18), value: hidden)
+            .frame(width: hidden ? 0 : nil, alignment: edge == .leading ? .trailing : .leading)
+            .allowsHitTesting(!hidden)
+            .accessibilityHidden(hidden)
+    }
 }
 
 private struct ToolbarPressStyle: ButtonStyle {
