@@ -8,6 +8,7 @@ import java.util.Locale
 
 actual fun epochMillis(): Long = System.currentTimeMillis()
 actual fun randomId(): String = UUID.randomUUID().toString()
+actual fun localizedString(key: String, fallback: String): String = fallback
 actual fun formatLocalDateTime(epochMs: Long): String =
     SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(epochMs))
 

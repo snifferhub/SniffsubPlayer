@@ -4,6 +4,7 @@ import com.sniffsub.sniff_sub_player.data.AppPreferences
 import com.sniffsub.sniff_sub_player.data.AppPreferencesRepository
 import com.sniffsub.sniff_sub_player.data.Bookmark
 import com.sniffsub.sniff_sub_player.data.reduceBookmarkToggle
+import com.sniffsub.sniff_sub_player.platform.localizedString
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -155,11 +156,16 @@ class BrowserSession(
                         ),
                     )
                 }
-                dispatch(BrowserEvent.MessageChanged(if (wasBookmarked) "已取消收藏" else "已收藏"))
+                val message = if (wasBookmarked) {
+                    localizedString("Bookmark removed", "已取消收藏")
+                } else {
+                    localizedString("Bookmark added", "已收藏")
+                }
+                setTransientMessage(message)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
-                dispatch(BrowserEvent.MessageChanged(error.message ?: "收藏更新失败"))
+                setTransientMessage(error.message ?: localizedString("Couldn’t update bookmarks.", "收藏更新失败"))
             }
         }
     }

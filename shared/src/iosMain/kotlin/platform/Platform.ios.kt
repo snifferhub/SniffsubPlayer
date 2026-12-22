@@ -2,6 +2,7 @@
 
 package com.sniffsub.sniff_sub_player.platform
 
+import platform.Foundation.NSBundle
 import platform.Foundation.NSDate
 import platform.Foundation.NSDateFormatter
 import platform.Foundation.dateWithTimeIntervalSince1970
@@ -11,6 +12,12 @@ import platform.Foundation.timeIntervalSince1970
 
 actual fun epochMillis(): Long = (NSDate().timeIntervalSince1970 * 1000).toLong()
 actual fun randomId(): String = NSUUID().UUIDString
+actual fun localizedString(key: String, fallback: String): String =
+    NSBundle.mainBundle.localizedStringForKey(key, value = fallback, table = null)
+
+fun localizedError(key: String, error: Exception): String =
+    listOfNotNull(localizedString(key), error.message?.takeIf { it.isNotBlank() }).joinToString("\n")
+
 actual fun formatLocalDateTime(epochMs: Long): String = NSDateFormatter().apply {
     dateFormat = "yyyy-MM-dd HH:mm"
 }.stringFromDate(NSDate.dateWithTimeIntervalSince1970(epochMs / 1000.0))

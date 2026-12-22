@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		100000000000000000000010 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000110 /* Localizable.strings */; };
 		100000000000000000000001 /* SniffSubPlayerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000101 /* SniffSubPlayerApp.swift */; };
 		100000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000102 /* ContentView.swift */; };
 		100000000000000000000003 /* AppleBrowserUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000103 /* AppleBrowserUI.swift */; };
@@ -19,6 +20,9 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		100000000000000000000111 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
+		100000000000000000000112 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		100000000000000000000113 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		100000000000000000000101 /* SniffSubPlayerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SniffSubPlayerApp.swift; sourceTree = "<group>"; };
 		100000000000000000000102 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		100000000000000000000103 /* AppleBrowserUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleBrowserUI.swift; sourceTree = "<group>"; };
@@ -62,6 +66,7 @@
 				100000000000000000000108 /* OrientationManager.swift */,
 				100000000000000000000109 /* AdBlockManager.swift */,
 				100000000000000000000107 /* Info.plist */,
+				100000000000000000000110 /* Localizable.strings */,
 				742EBAF23004992400AE4DEC /* Assets.xcassets */,
 			);
 			path = SniffSubPlayer;
@@ -120,6 +125,8 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
+				"zh-Hans",
+				"zh-Hant",
 				Base,
 			);
 			mainGroup = 100000000000000000000401;
@@ -140,6 +147,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				100000000000000000000010 /* Localizable.strings in Resources */,
 				742EBAF33004992400AE4DEC /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -180,6 +188,19 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXVariantGroup section */
+		100000000000000000000110 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				100000000000000000000111 /* en */,
+				100000000000000000000112 /* zh-Hans */,
+				100000000000000000000113 /* zh-Hant */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		100000000000000000001001 /* Debug */ = {

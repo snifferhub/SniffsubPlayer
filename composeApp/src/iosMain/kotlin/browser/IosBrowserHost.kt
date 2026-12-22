@@ -6,6 +6,8 @@ import com.sniffsub.composeapp.resources.Res
 import com.sniffsub.sniff_sub_player.data.AppPreferences
 import com.sniffsub.sniff_sub_player.data.IosAppPreferencesRepository
 import com.sniffsub.sniff_sub_player.data.PreferencesEditor
+import com.sniffsub.sniff_sub_player.platform.localizedError
+import com.sniffsub.sniff_sub_player.platform.localizedString
 import com.sniffsub.sniff_sub_player.settings.USER_AGENT_OPTIONS
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -49,7 +51,9 @@ class IosBrowserHost {
     fun currentState(): BrowserUiState = workspace.uiState.value
     fun currentTabs(): BrowserTabsState = workspace.tabs.value
     fun currentPreferences(): AppPreferences = preferences.values.value
-    fun userAgentOptions() = USER_AGENT_OPTIONS
+    fun userAgentOptions() = USER_AGENT_OPTIONS.map { option ->
+        if (option.value.isEmpty()) option.copy(name = localizedString("Device Default")) else option
+    }
 
     fun start(callbacks: IosBrowserCallbacks) {
         check(!closed)
@@ -75,7 +79,8 @@ class IosBrowserHost {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                this@IosBrowserHost.callbacks?.reportError(error.message ?: "无法加载嗅探脚本")
+                val message = localizedError("Couldn’t load the media detection script.", error)
+                this@IosBrowserHost.callbacks?.reportError(message)
             }
         }
         scope.launch {
@@ -164,7 +169,7 @@ class IosBrowserHost {
         scope.launch {
             try { action() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { callbacks?.reportError(error.message ?: "设置更新失败") }
+            catch (error: Exception) { callbacks?.reportError(localizedError("Couldn’t update settings.", error)) }
         }
     }
 

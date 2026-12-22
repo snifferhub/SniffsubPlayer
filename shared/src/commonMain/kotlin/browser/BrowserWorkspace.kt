@@ -1,6 +1,7 @@
 package com.sniffsub.sniff_sub_player.browser
 
 import com.sniffsub.sniff_sub_player.data.AppPreferencesRepository
+import com.sniffsub.sniff_sub_player.platform.localizedString
 import com.sniffsub.sniff_sub_player.platform.randomId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -35,7 +36,8 @@ class BrowserWorkspace(
 
     fun addTab() {
         if (sessions.size >= MAX_TABS) {
-            activeSession.setTransientMessage("最多同时打开 $MAX_TABS 个标签页")
+            val format = localizedString("You can open up to %@ tabs at once.", "最多同时打开 %@ 个标签页")
+            activeSession.setTransientMessage(format.replace("%@", MAX_TABS.toString()))
             return
         }
         activeSession.stopSniff()

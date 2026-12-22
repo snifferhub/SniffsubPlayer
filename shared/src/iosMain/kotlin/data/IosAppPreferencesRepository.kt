@@ -2,6 +2,8 @@
 
 package com.sniffsub.sniff_sub_player.data
 
+import com.sniffsub.sniff_sub_player.platform.localizedError
+import com.sniffsub.sniff_sub_player.platform.localizedString
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -38,7 +40,7 @@ class IosAppPreferencesRepository(
             return try {
                 json.decodeFromString<AppPreferences>(stored)
             } catch (error: Exception) {
-                migrationError = "无法读取设置，原始数据已保留：${error.message.orEmpty()}"
+                migrationError = localizedError("Couldn’t read settings. Your original data is safe.", error)
                 AppPreferences()
             }
         }
@@ -52,7 +54,7 @@ class IosAppPreferencesRepository(
             val data = defaults.dataForKey("SniffSubPlayer.bookmarks")
             if (data != null) {
                 val text = NSString.create(data = data, encoding = NSUTF8StringEncoding)?.toString()
-                    ?: error("无法读取旧版收藏数据")
+                    ?: error(localizedString("Couldn’t read bookmarks from the previous version."))
                 val bookmarks = json.decodeFromString<List<LegacyBookmark>>(text)
                 initial = initial.copy(bookmarks = bookmarks.map {
                     Bookmark(
@@ -65,7 +67,7 @@ class IosAppPreferencesRepository(
             defaults.setObject(AppPreferencesCodec.encode(initial), forKey = PREFERENCES_KEY)
         } catch (error: Exception) {
             // Leave the original data and migration marker untouched on a decoding failure.
-            migrationError = "旧版收藏迁移失败，原始数据已保留：${error.message.orEmpty()}"
+            migrationError = localizedError("Couldn’t migrate bookmarks. Your original data is safe.", error)
         }
         return initial
     }

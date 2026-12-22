@@ -2,6 +2,7 @@ package com.sniffsub.sniff_sub_player.browser
 
 import com.sniffsub.sniff_sub_player.data.AppPreferences
 import com.sniffsub.sniff_sub_player.data.Bookmark
+import com.sniffsub.sniff_sub_player.platform.localizedString
 
 const val SNIFF_WINDOW_MS = 8_000L
 
@@ -108,7 +109,7 @@ fun reduceBrowserEvent(state: BrowserUiState, event: BrowserEvent): BrowserUiSta
     BrowserEvent.RendererGone -> state.copy(
         loading = false,
         progress = 0.0,
-        transientMessage = "网页渲染进程已退出，请重新加载",
+        transientMessage = localizedString("The web process stopped. Reload the page.", "网页渲染进程已退出，请重新加载"),
         transientMessageRevision = state.transientMessageRevision + 1L,
         webViewGeneration = state.webViewGeneration + 1,
         snifferEnabled = false,

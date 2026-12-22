@@ -47,11 +47,11 @@ struct ContentView: View {
             browser.host.setFilterRevision(value: Int64(revision))
         }
         .task { await adBlockManager.refreshIfNeeded() }
-        .alert("操作失败", isPresented: Binding(
+        .alert("Action Failed", isPresented: Binding(
             get: { browser.errorMessage != nil },
             set: { if !$0 { browser.errorMessage = nil } }
         )) {
-            Button("确定", role: .cancel) { browser.errorMessage = nil }
+            Button("OK", role: .cancel) { browser.errorMessage = nil }
         } message: {
             Text(browser.errorMessage ?? "")
         }

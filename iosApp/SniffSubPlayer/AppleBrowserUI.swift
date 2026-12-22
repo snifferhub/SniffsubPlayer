@@ -78,10 +78,11 @@ private struct BrowserAddressField: View {
                 address = model.currentURL
                 isFocused = true
             } label: {
-                Text(displayAddress.isEmpty ? "搜索或输入网址" : displayAddress)
+                Text(displayAddress.isEmpty ? String(localized: "Search or enter URL") : displayAddress)
                     .font(.subheadline)
                     .foregroundStyle(displayAddress.isEmpty ? .secondary : .primary)
                     .lineLimit(1)
+                    .minimumScaleFactor(displayAddress.isEmpty ? 0.75 : 1)
                     .truncationMode(.middle)
                     .padding(.horizontal, 36)
                     .frame(maxWidth: .infinity, minHeight: 44)
@@ -96,7 +97,7 @@ private struct BrowserAddressField: View {
             .animation(fade, value: isFocused)
             .allowsHitTesting(!isFocused)
             .accessibilityHidden(isFocused)
-            .accessibilityLabel("网址或搜索关键词")
+            .accessibilityLabel("URL or search terms")
             .accessibilityValue(displayAddress)
 
             AddressEditor(text: $address, focused: $isFocused, submit: submit)
@@ -125,7 +126,7 @@ private struct BrowserAddressField: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 36, height: 44)
                     }
-                    .accessibilityLabel("清空地址")
+                    .accessibilityLabel("Clear address")
                     .opacity(address.isEmpty ? 0 : 1)
                     .disabled(address.isEmpty)
                     .animation(fade, value: address.isEmpty)
@@ -137,7 +138,7 @@ private struct BrowserAddressField: View {
                         Image(systemName: model.state.loading ? "xmark" : "arrow.clockwise")
                             .frame(width: 36, height: 44)
                     }
-                    .accessibilityLabel(model.state.loading ? "停止加载" : "重新加载")
+                    .accessibilityLabel(model.state.loading ? Text("Stop loading") : Text("Reload"))
                 }
             }
             .animation(fade, value: isFocused)
@@ -181,8 +182,8 @@ private struct AddressEditor: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UITextField {
         let field = UITextField()
-        field.placeholder = "搜索或输入网址"
-        field.accessibilityLabel = "网址或搜索关键词"
+        field.placeholder = String(localized: "Search or enter URL")
+        field.accessibilityLabel = String(localized: "URL or search terms")
         field.font = .preferredFont(forTextStyle: .subheadline)
         field.adjustsFontForContentSizeCategory = true
         field.keyboardType = .webSearch
@@ -246,7 +247,7 @@ private struct AddressLoadingRing: View {
         )
         .opacity(isVisible ? (finishing ? 1 : 0.82) : 0)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("网页加载进度")
+        .accessibilityLabel("Page loading progress")
         .accessibilityValue(Text(progress, format: .percent.precision(.fractionLength(0))))
         .accessibilityHidden(!isVisible)
         .onChange(of: progress) { _ in
@@ -496,10 +497,10 @@ struct AppleBrowserScreen: View {
                 let editingCompact = !wide && addressFocused
                 HStack(spacing: wide ? 8 : 0) {
                     HStack(spacing: 0) {
-                        iconButton("后退", "chevron.backward") { model.host.goBack() }
+                        iconButton("Back", "chevron.backward") { model.host.goBack() }
                             .disabled(!model.state.canGoBack)
                         if wide {
-                            iconButton("前进", "chevron.forward") { model.host.goForward() }
+                            iconButton("Forward", "chevron.forward") { model.host.goForward() }
                                 .disabled(!model.state.canGoForward)
                         }
                     }
@@ -522,7 +523,7 @@ struct AppleBrowserScreen: View {
                         if wide {
                             if let url = shareURL {
                                 ShareLink(item: url) { toolbarIcon("square.and.arrow.up") }
-                                    .accessibilityLabel("分享网页")
+                                    .accessibilityLabel("Share Page")
                             } else {
                                 toolbarIcon("square.and.arrow.up")
                                     .foregroundStyle(.tertiary)
@@ -531,9 +532,9 @@ struct AppleBrowserScreen: View {
                         } else {
                             playButton
                         }
-                        iconButton("新建标签页", "plus") { model.host.addTab() }
+                        iconButton("New Tab", "plus") { model.host.addTab() }
                         if wide {
-                            iconButton("标签页概览", "square.on.square") { sheet = .tabs }
+                            iconButton("Tab Overview", "square.on.square") { sheet = .tabs }
                         }
                         toolsMenu(wide: wide)
                     }
@@ -542,7 +543,7 @@ struct AppleBrowserScreen: View {
                     .modifier(AddressToolbarSlot(hidden: editingCompact, edge: .trailing))
 
                     if !wide {
-                        Button("完成") { addressFocused = false }
+                        Button("Done") { addressFocused = false }
                             .padding(.horizontal, 6)
                             .frame(minWidth: 44, minHeight: 44)
                             .padding(.leading, 4)
@@ -573,7 +574,7 @@ struct AppleBrowserScreen: View {
             .contentShape(Rectangle())
     }
 
-    private func iconButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    private func iconButton(_ title: LocalizedStringKey, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button {
             addressFocused = false
             action()
@@ -585,7 +586,7 @@ struct AppleBrowserScreen: View {
     }
 
     private var playButton: some View {
-        iconButton("查找网页视频", "play.rectangle") { model.host.requestSniff() }
+        iconButton("Find Videos on Page", "play.rectangle") { model.host.requestSniff() }
             .disabled(model.currentURL.isEmpty || model.state.loading)
     }
 
@@ -596,25 +597,28 @@ struct AppleBrowserScreen: View {
     private func toolsMenu(wide: Bool) -> some View {
         Menu {
             if !wide {
-                Button { model.host.goForward() } label: { Label("前进", systemImage: "chevron.forward") }
+                Button { model.host.goForward() } label: { Label("Forward", systemImage: "chevron.forward") }
                     .disabled(!model.state.canGoForward)
-                Button { sheet = .tabs } label: { Label("标签页概览", systemImage: "square.on.square") }
+                Button { sheet = .tabs } label: { Label("Tab Overview", systemImage: "square.on.square") }
                 if let url = shareURL {
-                    ShareLink(item: url) { Label("分享网页", systemImage: "square.and.arrow.up") }
+                    ShareLink(item: url) { Label("Share Page", systemImage: "square.and.arrow.up") }
                 }
                 Divider()
             }
             Button { model.host.toggleBookmark() } label: {
-                Label(model.isBookmarked ? "取消收藏" : "收藏网页",
-                      systemImage: model.isBookmarked ? "bookmark.slash" : "bookmark")
+                Label {
+                    model.isBookmarked ? Text("Remove Bookmark") : Text("Add Bookmark")
+                } icon: {
+                    Image(systemName: model.isBookmarked ? "bookmark.slash" : "bookmark")
+                }
             }
             .disabled(model.currentURL.isEmpty)
-            Button { sheet = .bookmarks } label: { Label("收藏夹", systemImage: "book") }
-            Button { addressFocused = false; onOpenSettings() } label: { Label("设置", systemImage: "gearshape") }
+            Button { sheet = .bookmarks } label: { Label("Bookmarks", systemImage: "book") }
+            Button { addressFocused = false; onOpenSettings() } label: { Label("Settings", systemImage: "gearshape") }
         } label: {
             toolbarIcon("ellipsis")
         }
-        .accessibilityLabel("更多工具")
+        .accessibilityLabel("More Tools")
     }
 
     private var tabStrip: some View {
@@ -626,7 +630,7 @@ struct AppleBrowserScreen: View {
                         ForEach(model.tabs.tabs, id: \.id) { tab in
                             let selected = tab.id == model.tabs.selectedId
                             let title = tab.title.isEmpty
-                                ? (tab.url.isEmpty ? "新标签页" : AddressNormalizerKt.addressDisplayText(url: tab.url))
+                                ? (tab.url.isEmpty ? String(localized: "Untitled Tab") : AddressNormalizerKt.addressDisplayText(url: tab.url))
                                 : tab.title
                             HStack(spacing: 0) {
                                 Button {
@@ -650,7 +654,7 @@ struct AppleBrowserScreen: View {
                                             .font(.caption.weight(.medium))
                                             .frame(width: 36, height: 36)
                                     }
-                                    .accessibilityLabel("关闭\(title)")
+                                    .accessibilityLabel("Close \(title)")
                                     .transition(.scale(scale: 0.82).combined(with: .opacity))
                                 }
                             }
@@ -679,7 +683,7 @@ struct AppleBrowserScreen: View {
     private var startPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                Text("收藏夹")
+                Text("Bookmarks")
                     .font(.largeTitle.bold())
                     .foregroundStyle(.primary)
                 if model.preferences.bookmarks.isEmpty {
@@ -687,7 +691,7 @@ struct AppleBrowserScreen: View {
                         .font(.system(size: 40, weight: .light))
                         .foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, minHeight: 160)
-                        .accessibilityLabel("暂无收藏")
+                        .accessibilityLabel("No Bookmarks")
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 160))], spacing: 24) {
                         ForEach(model.preferences.bookmarks, id: \.id) { bookmark in
@@ -704,7 +708,7 @@ struct AppleBrowserScreen: View {
                             .buttonStyle(.plain)
                             .contextMenu {
                                 Button(role: .destructive) { model.host.removeBookmark(id: bookmark.id) } label: {
-                                    Label("删除收藏", systemImage: "trash")
+                                    Label("Delete Bookmark", systemImage: "trash")
                                 }
                             }
                         }
@@ -728,11 +732,11 @@ struct AppleBrowserScreen: View {
                     } label: {
                         HStack {
                             Image(systemName: "globe").foregroundStyle(.secondary)
-                            Text(tab.title.isEmpty ? (tab.url.isEmpty ? "新标签页" : tab.url) : tab.title)
+                            Text(tab.title.isEmpty ? (tab.url.isEmpty ? String(localized: "Untitled Tab") : tab.url) : tab.title)
                                 .lineLimit(2).foregroundStyle(.primary)
                             Spacer()
                             if tab.id == model.tabs.selectedId {
-                                Image(systemName: "checkmark").accessibilityLabel("当前标签页")
+                                Image(systemName: "checkmark").accessibilityLabel("Current Tab")
                             }
                         }
                         .padding(.vertical, 6)
@@ -743,14 +747,14 @@ struct AppleBrowserScreen: View {
                     ids.forEach { model.host.closeTab(id: $0) }
                 }
             }
-            .navigationTitle("标签页")
+            .navigationTitle("Tabs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("完成") { sheet = nil } }
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { sheet = nil } }
                 ToolbarItem(placement: .primaryAction) {
                     Button { model.host.addTab(); sheet = nil } label: { Image(systemName: "plus") }
                         .disabled(model.tabs.tabs.count >= 12)
-                        .accessibilityLabel("新建标签页")
+                        .accessibilityLabel("New Tab")
                 }
             }
         }
@@ -770,11 +774,11 @@ struct AppleBrowserScreen: View {
         NavigationStack {
             List {
                 if model.state.snifferEnabled {
-                    HStack { ProgressView(); Text("正在嗅探") }
+                    HStack { ProgressView(); Text("Scanning for media…") }
                         .listRowBackground(Color.clear)
                 }
                 if model.state.candidates.isEmpty && !model.state.snifferEnabled {
-                    Text("暂无媒体资源").foregroundStyle(.secondary)
+                    Text("No Media Found").foregroundStyle(.secondary)
                         .listRowBackground(Color.clear)
                 }
                 let candidates = model.state.candidates
@@ -794,22 +798,22 @@ struct AppleBrowserScreen: View {
                         .padding(.vertical, 4)
                     }
                     .contextMenu {
-                        ShareLink(item: candidate.url) { Label("分享链接", systemImage: "square.and.arrow.up") }
+                        ShareLink(item: candidate.url) { Label("Share Link", systemImage: "square.and.arrow.up") }
                     }
                     .listRowBackground(Color.clear)
                 }
             }
             .scrollContentBackground(.hidden)
             .background(Color.clear)
-            .navigationTitle("媒体资源")
+            .navigationTitle("Media")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("完成") { model.host.dismissCandidates() }
+                    Button("Done") { model.host.dismissCandidates() }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("清空", role: .destructive) { model.host.clearCandidates() }
+                    Button("Clear", role: .destructive) { model.host.clearCandidates() }
                         .disabled(model.state.candidates.isEmpty)
                 }
             }
@@ -886,13 +890,21 @@ private struct MediaKindBadge: View {
     }
 
     var body: some View {
-        Text(kind.name)
+        Text(displayName)
             .font(.caption2.weight(.bold))
             .foregroundStyle(color)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
             .fixedSize()
+    }
+
+    private var displayName: String {
+        switch kind {
+        case .segment: return String(localized: "Segment")
+        case .other: return String(localized: "Other")
+        default: return kind.name
+        }
     }
 }
 
@@ -905,30 +917,30 @@ struct AppleSettingsScreen: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("浏览器") {
+                Section("Browser") {
                     // User Agent is hidden until it has a dedicated presentation.
                     // NavigationLink("User Agent") { userAgentSettings }
                     NavigationLink {
                         AppleBookmarksScreen(model: model, isModal: false, onOpen: onOpenBookmark)
-                    } label: { Label("收藏夹", systemImage: "book") }
+                    } label: { Label("Bookmarks", systemImage: "book") }
                     NavigationLink {
                         AppleAdBlockScreen(manager: adBlockManager)
-                    } label: { Label("广告屏蔽", systemImage: "hand.raised") }
+                    } label: { Label("Ad Blocking", systemImage: "hand.raised") }
                 }
-                Section("播放器") {
-                    ColorPicker("进度条颜色", selection: playerColor, supportsOpacity: false)
-                    Button("恢复默认颜色") { model.host.resetPlayerAccent() }
+                Section("Player") {
+                    ColorPicker("Progress Bar Color", selection: playerColor, supportsOpacity: false)
+                    Button("Restore Default Color") { model.host.resetPlayerAccent() }
                 }
-                Section("应用") {
+                Section("App") {
                     NavigationLink {
                         AppleAboutScreen()
-                    } label: { Label("关于 SniffSubPlayer", systemImage: "info.circle") }
+                    } label: { Label("About SniffSubPlayer", systemImage: "info.circle") }
                 }
             }
-            .navigationTitle("设置")
+            .navigationTitle("Settings")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button("Done") { dismiss() }
                 }
             }
         }
@@ -976,18 +988,18 @@ private struct AppleAboutScreen: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("版本", value: version)
-                aboutLink("源代码", address: info.sourceUrl)
-                aboutLink("版本发布", address: info.releasesUrl)
-                aboutLink("开源许可", address: info.licenseUrl, value: info.licenseName)
+                LabeledContent("Version", value: version)
+                aboutLink(String(localized: "Source Code"), address: info.sourceUrl)
+                aboutLink(String(localized: "Releases"), address: info.releasesUrl)
+                aboutLink(String(localized: "License"), address: info.licenseUrl, value: info.licenseName)
             }
-            Section("开源项目") {
+            Section("Open Source Projects") {
                 ForEach(info.iosProjects, id: \.name) { project in
                     aboutLink(project.name, address: project.url)
                 }
             }
         }
-        .navigationTitle("关于 SniffSubPlayer")
+        .navigationTitle("About SniffSubPlayer")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -1027,7 +1039,7 @@ struct AppleBookmarksScreen: View {
     private var bookmarkList: some View {
         List {
             if model.preferences.bookmarks.isEmpty {
-                Text("暂无收藏").foregroundStyle(.secondary)
+                Text("No Bookmarks").foregroundStyle(.secondary)
             }
             ForEach(model.preferences.bookmarks, id: \.id) { bookmark in
                 Button {
@@ -1042,11 +1054,11 @@ struct AppleBookmarksScreen: View {
                 ids.forEach { model.host.removeBookmark(id: $0) }
             }
         }
-        .navigationTitle("收藏夹")
+        .navigationTitle("Bookmarks")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if isModal {
-                ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
             }
             ToolbarItem(placement: .primaryAction) { EditButton().disabled(model.preferences.bookmarks.isEmpty) }
         }
@@ -1062,10 +1074,10 @@ private struct AppleAdBlockScreen: View {
     var body: some View {
         Form {
             Section {
-                Toggle("广告屏蔽", isOn: Binding(get: { manager.isEnabled }, set: manager.setEnabled))
-                Toggle("自动更新", isOn: Binding(get: { manager.automaticUpdatesEnabled }, set: manager.setAutomaticUpdatesEnabled))
+                Toggle("Ad Blocking", isOn: Binding(get: { manager.isEnabled }, set: manager.setEnabled))
+                Toggle("Automatic Updates", isOn: Binding(get: { manager.automaticUpdatesEnabled }, set: manager.setAutomaticUpdatesEnabled))
             }
-            Section("内置规则") {
+            Section("Built-in Rules") {
                 ForEach(manager.builtInSubscriptions) { subscription in
                     Toggle(isOn: Binding(
                         get: { manager.subscriptions.first { $0.id == subscription.id }?.isEnabled ?? false },
@@ -1075,7 +1087,7 @@ private struct AppleAdBlockScreen: View {
                     }
                 }
             }
-            Section("自定义订阅") {
+            Section("Custom Subscriptions") {
                 ForEach(manager.customSubscriptions) { subscription in
                     Toggle(isOn: Binding(
                         get: { manager.subscriptions.first { $0.id == subscription.id }?.isEnabled ?? false },
@@ -1094,14 +1106,14 @@ private struct AppleAdBlockScreen: View {
                         Button {
                             UIPasteboard.general.string = subscription.urlString
                         } label: {
-                            Label("复制链接", systemImage: "doc.on.doc")
+                            Label("Copy Link", systemImage: "doc.on.doc")
                         }
-                        ShareLink(item: subscription.urlString) { Label("分享链接", systemImage: "square.and.arrow.up") }
+                        ShareLink(item: subscription.urlString) { Label("Share Link", systemImage: "square.and.arrow.up") }
                     }
                 }
                 .onDelete(perform: manager.removeCustomSubscriptions)
                 Button { subscriptionURL = ""; addingSubscription = true } label: {
-                    Label("添加订阅", systemImage: "plus")
+                    Label("Add Subscription", systemImage: "plus")
                 }
             }
             Section {
@@ -1109,25 +1121,25 @@ private struct AppleAdBlockScreen: View {
                     Task { await manager.updateRules() }
                 } label: {
                     HStack {
-                        Text("更新规则")
+                        Text("Update Rules")
                         Spacer()
                         if manager.isUpdating { ProgressView() }
                     }
                 }
                 .disabled(manager.isUpdating || manager.subscriptions.allSatisfy { !$0.isEnabled })
                 if manager.safariRulesCount > 0 {
-                    HStack { Text("规则"); Spacer(); Text(manager.safariRulesCount.formatted()).foregroundStyle(.secondary) }
+                    HStack { Text("Rules"); Spacer(); Text(manager.safariRulesCount.formatted()).foregroundStyle(.secondary) }
                 }
                 if let date = manager.lastUpdatedAt {
-                    HStack { Text("上次更新"); Spacer(); Text(date, style: .date).foregroundStyle(.secondary) }
+                    HStack { Text("Last Updated"); Spacer(); Text(date, style: .date).foregroundStyle(.secondary) }
                 }
-                if manager.configurationNeedsUpdate { Text("待更新").foregroundStyle(.secondary) }
+                if manager.configurationNeedsUpdate { Text("Update Pending").foregroundStyle(.secondary) }
                 if case .failed(let message) = manager.updateState {
                     Text(message).foregroundStyle(.red)
                 }
             }
         }
-        .navigationTitle("广告屏蔽")
+        .navigationTitle("Ad Blocking")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $addingSubscription) { addSubscriptionSheet }
     }
@@ -1135,17 +1147,17 @@ private struct AppleAdBlockScreen: View {
     private var addSubscriptionSheet: some View {
         NavigationStack {
             Form {
-                TextField("HTTPS 订阅地址", text: $subscriptionURL)
+                TextField("HTTPS subscription URL", text: $subscriptionURL)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }
-            .navigationTitle("添加订阅")
+            .navigationTitle("Add Subscription")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { addingSubscription = false } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { addingSubscription = false } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("添加") {
+                    Button("Add") {
                         do {
                             try manager.addSubscription(urlString: subscriptionURL)
                             addingSubscription = false
@@ -1158,10 +1170,10 @@ private struct AppleAdBlockScreen: View {
             }
         }
         .presentationDetents([.medium, .large])
-        .alert("添加失败", isPresented: Binding(
+        .alert("Couldn’t Add Subscription", isPresented: Binding(
             get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
         )) {
-            Button("确定", role: .cancel) { errorMessage = nil }
+            Button("OK", role: .cancel) { errorMessage = nil }
         } message: { Text(errorMessage ?? "") }
     }
 }

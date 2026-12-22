@@ -2,6 +2,7 @@
 
 package com.sniffsub.sniff_sub_player.browser
 
+import com.sniffsub.sniff_sub_player.platform.localizedString
 import kotlinx.cinterop.ObjCSignatureOverride
 import kotlinx.cinterop.readValue
 import platform.CoreGraphics.CGRectZero
@@ -151,7 +152,9 @@ internal class IosWebViewController(
             webView.evaluateJavaScript(
                 "window.SniffBridge = { report: function(json) { window.webkit.messageHandlers.$BRIDGE.postMessage(json); } };\n" +
                     "window.__sniffSubPlayerRequest = ${state.sniffRequestRevision};\n$script",
-            ) { _, error -> if (error != null) session.setTransientMessage("嗅探脚本执行失败") }
+            ) { _, error ->
+                if (error != null) session.setTransientMessage(localizedString("Couldn’t scan this page for media."))
+            }
         }
     }
 
@@ -187,7 +190,7 @@ internal class IosWebViewController(
         trace("renderer terminated")
         session.handleRendererGone()
         if (automaticRecoveryBlocked) {
-            session.setTransientMessage("网页进程连续退出，已停止自动重载，请手动刷新")
+            session.setTransientMessage(localizedString("This page keeps crashing. Reload it manually."))
         }
     }
 

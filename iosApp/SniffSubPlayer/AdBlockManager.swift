@@ -196,13 +196,13 @@ final class AdBlockManager: ObservableObject {
     var statusText: String {
         switch updateState {
         case .idle:
-            return activeRuleListIdentifier == nil ? "尚未生成规则" : "规则已就绪"
+            return activeRuleListIdentifier == nil ? String(localized: "No rules generated yet") : String(localized: "Rules ready")
         case .updating:
-            return "正在下载并转换规则…"
+            return String(localized: "Downloading and converting rules…")
         case .active:
             return isEnabled
-                ? "已应用 \(safariRulesCount) 条 WebKit 规则"
-                : "规则已就绪（当前关闭）"
+                ? String(localized: "Active WebKit rules (\(safariRulesCount))")
+                : String(localized: "Rules ready (disabled)")
         case .failed(let message):
             return message
         }
@@ -233,7 +233,7 @@ final class AdBlockManager: ObservableObject {
             throw AdBlockError.duplicateSubscription
         }
 
-        let name = url.host?.replacingOccurrences(of: "raw.", with: "") ?? "规则订阅"
+        let name = url.host?.replacingOccurrences(of: "raw.", with: "") ?? String(localized: "Rule Subscription")
         subscriptions.append(AdBlockSubscription(name: name, urlString: url.absoluteString))
         setConfigurationNeedsUpdate(true)
         saveSubscriptions()
@@ -680,25 +680,25 @@ private enum AdBlockError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidURL:
-            return "请输入有效的 HTTPS raw 规则链接"
+            return String(localized: "Enter a valid HTTPS link to a raw rule file.")
         case .duplicateSubscription:
-            return "该规则订阅已经存在"
+            return String(localized: "This subscription already exists.")
         case .invalidResponse:
-            return "规则服务器返回了无效响应"
+            return String(localized: "The rules server returned an invalid response.")
         case .httpStatus(let status):
-            return "下载规则失败（HTTP \(status)）"
+            return String(localized: "Couldn’t download rules (HTTP \(String(status))).")
         case .downloadTooLarge:
-            return "单个规则文件不能超过 12 MB"
+            return String(localized: "Each rule file must be 12 MB or smaller.")
         case .receivedWebPage:
-            return "链接返回的是网页，请使用规则文件的 raw 链接"
+            return String(localized: "This link opens a web page. Use a direct link to the raw rule file.")
         case .invalidEncoding:
-            return "规则文件不是 UTF-8 编码"
+            return String(localized: "The rule file must use UTF-8 encoding.")
         case .notRuleList:
-            return "下载内容不像 AdGuard/EasyList 规则文件"
+            return String(localized: "The downloaded file doesn’t look like an AdGuard or EasyList rule list.")
         case .noConvertibleRules:
-            return "没有找到可以转换为 WebKit 格式的规则"
+            return String(localized: "No rules could be converted to WebKit format.")
         case .compilationFailed:
-            return "WebKit 规则编译失败"
+            return String(localized: "Couldn’t compile WebKit rules.")
         }
     }
 }
