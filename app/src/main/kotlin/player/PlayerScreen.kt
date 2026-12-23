@@ -15,6 +15,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -58,6 +60,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -118,6 +121,7 @@ private val PlayerAccent = Color(0xFFFF9FBD)
 @Composable
 internal fun PlayerScreen(
     candidate: MediaCandidate,
+    progressColor: Color,
     subtitleRepository: SubtitleRepository,
     pictureInPicture: PlayerPictureInPicture,
     onBack: () -> Unit,
@@ -404,11 +408,12 @@ internal fun PlayerScreen(
         }
     }
 
+    val isScrubbing = scrubPositionMs != null
     LaunchedEffect(
-        controlsVisible, interactionRevision, isPlaying, seekSession, holdingSpeed, levelSession,
+        controlsVisible, interactionRevision, isPlaying, isScrubbing, holdingSpeed, levelSession,
         showSubtitleMenu, isImportingSubtitle,
     ) {
-        if (controlsVisible && isPlaying && seekSession == null && !holdingSpeed && levelSession == null &&
+        if (controlsVisible && isPlaying && !isScrubbing && !holdingSpeed && levelSession == null &&
             !showSubtitleMenu && !isImportingSubtitle
         ) {
             delay(3_000)
@@ -576,6 +581,8 @@ internal fun PlayerScreen(
         ) {
             PlayerControls(
                 isPlaying = isPlaying || isBuffering,
+                isScrubbing = isScrubbing,
+                progressColor = progressColor,
                 currentPositionMs = scrubPositionMs ?: currentPositionMs,
                 bufferedPositionMs = bufferedPositionMs,
                 durationMs = durationMs,
@@ -711,6 +718,8 @@ internal fun createVideoPlayerView(context: Context): PlayerView =
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun PlayerControls(
     isPlaying: Boolean,
+    isScrubbing: Boolean,
+    progressColor: Color,
     currentPositionMs: Long,
     bufferedPositionMs: Long,
     durationMs: Long,
@@ -846,31 +855,43 @@ private fun PlayerControls(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp, vertical = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val showHours = durationMs >= 3_600_000L
+            val remainingMs = (durationMs - currentPositionMs).coerceAtLeast(0L)
+            val timeStyle = MaterialTheme.typography.labelMedium.copy(
+                color = Color.White.copy(alpha = 0.68f),
+                fontFeatureSettings = "tnum",
+            )
             Text(
-                text = formatPlayerTime(currentPositionMs),
-                color = Color.White.copy(alpha = 0.92f),
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.width(58.dp),
+                text = formatPlayerTime(currentPositionMs, showHours),
+                style = timeStyle,
+                maxLines = 1,
             )
             Slider(
                 thumb = {},
                 track = { sliderState ->
                     val span = durationMs.coerceAtLeast(1L).toFloat()
+                    val trackHeight by animateDpAsState(
+                        targetValue = if (isScrubbing) 14.dp else 7.dp,
+                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 500f),
+                        label = "Playback track height",
+                    )
                     Box(
-                        Modifier.fillMaxWidth().height(8.dp)
-                            .background(Color.White.copy(alpha = 0.3f), CircleShape),
+                        Modifier.fillMaxWidth().height(trackHeight)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.34f)),
                     ) {
                         Spacer(
                             Modifier.fillMaxHeight()
                                 .fillMaxWidth((bufferedPositionMs / span).coerceIn(0f, 1f))
-                                .background(Color.White.copy(alpha = 0.55f), CircleShape),
+                                .background(Color.White.copy(alpha = 0.32f)),
                         )
                         Spacer(
                             Modifier.fillMaxHeight()
                                 .fillMaxWidth((sliderState.value / span).coerceIn(0f, 1f))
-                                .background(PlayerAccent, CircleShape),
+                                .background(progressColor),
                         )
                     }
                 },
@@ -879,14 +900,12 @@ private fun PlayerControls(
                 onValueChangeFinished = onScrubFinished,
                 valueRange = 0f..max(1L, durationMs).toFloat(),
                 enabled = durationMs > 0,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).height(48.dp),
             )
             Text(
-                text = formatPlayerTime(durationMs),
-                color = Color.White.copy(alpha = 0.92f),
-                textAlign = TextAlign.End,
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.width(58.dp),
+                text = if (durationMs > 0L) "−" + formatPlayerTime(remainingMs + 999L, showHours) else "--:--",
+                style = timeStyle,
+                maxLines = 1,
             )
         }
     }
@@ -937,12 +956,12 @@ private fun PlayerControlButton(
 internal fun clampSeekPosition(positionMs: Long, durationMs: Long): Long =
     positionMs.coerceIn(0L, if (durationMs > 0) durationMs else Long.MAX_VALUE)
 
-internal fun formatPlayerTime(timeMs: Long): String {
+internal fun formatPlayerTime(timeMs: Long, showHours: Boolean = false): String {
     val totalSeconds = max(0L, timeMs) / 1_000L
     val hours = totalSeconds / 3_600L
     val minutes = (totalSeconds % 3_600L) / 60L
     val seconds = totalSeconds % 60L
-    return if (hours > 0L) {
+    return if (showHours || hours > 0L) {
         "%d:%02d:%02d".format(hours, minutes, seconds)
     } else {
         "%02d:%02d".format(minutes, seconds)

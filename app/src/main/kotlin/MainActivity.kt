@@ -43,6 +43,7 @@ import com.sniffsub.sniff_sub_player.ui.components.GlassNavigationBar
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -381,6 +382,7 @@ private fun SniffSubPlayerApp(
                     } else {
                         PlayerScreen(
                             candidate = candidate,
+                            progressColor = Color(preferences.accentArgb),
                             subtitleRepository = container.subtitleRepository,
                             pictureInPicture = pictureInPicture,
                             onBack = {

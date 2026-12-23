@@ -327,9 +327,12 @@ struct PlayerView: View {
                 .padding(.horizontal, 24)
                 .padding(.bottom, 6)
 
-                HStack(spacing: 10) {
-                    Text(formatTime(currentTime))
-                        .frame(width: 54, alignment: .leading)
+                let endTime = duration > 0 ? duration : playbackRange?.upperBound ?? 0
+                let showHours = endTime >= 3600
+                let remaining = max(0, endTime - currentTime).rounded(.up)
+                HStack(spacing: 8) {
+                    Text(formatTime(currentTime, showHours: showHours))
+                        .fixedSize()
 
                     PlayerProgressBar(
                         value: Binding(
@@ -339,6 +342,7 @@ struct PlayerView: View {
                         range: playbackRange ?? 0...1,
                         bufferedRanges: playbackRange == nil ? [] : bufferedRanges,
                         accentColor: playerAccentColor,
+                        isExpanded: isDraggingSeek,
                         onEditingChanged: { editing in
                             if editing { beginScrubbing() }
                             else { seek(to: currentTime) }
@@ -346,11 +350,11 @@ struct PlayerView: View {
                     )
                     .disabled(playbackRange == nil)
 
-                    Text(formatTime(duration > 0 ? duration : playbackRange?.upperBound ?? 0))
-                        .frame(width: 54, alignment: .trailing)
+                    Text(endTime > 0 ? "−" + formatTime(remaining, showHours: showHours) : "--:--")
+                        .fixedSize()
                 }
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(.white.opacity(0.68))
                 .padding(.horizontal, 24)
                 .padding(.bottom, 18)
             }
@@ -1273,14 +1277,14 @@ struct PlayerView: View {
         }
     }
 
-    private func formatTime(_ seconds: TimeInterval) -> String {
+    private func formatTime(_ seconds: TimeInterval, showHours: Bool = false) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "00:00" }
         let total = Int(seconds.rounded(.down))
         let s = total % 60
         let m = (total / 60) % 60
         let h = total / 3600
-        if h > 0 {
-            return String(format: "%02d:%02d:%02d", h, m, s)
+        if showHours || h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
         }
         return String(format: "%02d:%02d", m, s)
     }
@@ -1373,29 +1377,35 @@ struct PlayerProgressBar: View {
     let range: ClosedRange<Double>
     let bufferedRanges: [ClosedRange<Double>]
     let accentColor: Color
+    let isExpanded: Bool
     let onEditingChanged: (Bool) -> Void
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isDragging = false
     @State private var isEditing = false
 
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.3))
+                Rectangle().fill(.white.opacity(0.34))
                 ForEach(bufferedRanges.indices, id: \.self) { index in
                     let start = fraction(at: bufferedRanges[index].lowerBound)
                     let end = fraction(at: bufferedRanges[index].upperBound)
-                    Capsule()
-                        .fill(.white.opacity(0.55))
+                    Rectangle()
+                        .fill(.white.opacity(0.32))
                         .frame(width: geometry.size.width * (end - start))
                         .offset(x: geometry.size.width * start)
                 }
-                Capsule()
+                Rectangle()
                     .fill(accentColor)
                     .frame(width: geometry.size.width * progressFraction)
             }
-            .frame(height: isEditing ? 6 : 3)
-            .frame(maxHeight: .infinity)
+            .mask {
+                Capsule()
+                    .frame(height: isExpanded ? 14 : 7)
+                    .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82),
+                               value: isExpanded)
+            }
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -1414,7 +1424,6 @@ struct PlayerProgressBar: View {
             )
         }
         .frame(height: 44)
-        .animation(.easeOut(duration: 0.15), value: isEditing)
         .opacity(isEnabled ? 1 : 0.4)
         .onChange(of: isDragging) { dragging in
             if !dragging { finishEditing() }
