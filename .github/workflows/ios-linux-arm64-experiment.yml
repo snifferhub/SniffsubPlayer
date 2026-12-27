@@ -67,12 +67,6 @@ jobs:
             xcrun vtool -show-build "$app/SniffSubPlayer" | grep -Eq 'platform[[:space:]]+IOS$'
             test ! -e "$app/embedded.mobileprovision"
 
-      - name: Unmount the guest workspace
-        if: always() && steps.xcode.outputs.cleanup != ''
-        env:
-          CLEANUP: ${{ steps.xcode.outputs.cleanup }}
-        run: bash "$CLEANUP"
-
       - name: Package the unsigned build
         run: |
           mkdir -p "$RUNNER_TEMP/Payload"
@@ -80,16 +74,45 @@ jobs:
           cd "$RUNNER_TEMP"
           zip -qry unsigned.ipa Payload
           unzip -tq unsigned.ipa
-          sha256sum unsigned.ipa
+          sha256sum unsigned.ipa | tee unsigned.ipa.sha256
 
       - uses: actions/upload-artifact@v7
         with:
           name: experimental-ios-unsigned
-          path: ${{ runner.temp }}/unsigned.ipa
+          path: |
+            ${{ runner.temp }}/unsigned.ipa
+            ${{ runner.temp }}/unsigned.ipa.sha256
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
           overwrite: true
+
+      - name: Stop remaining iDroid processes and release the workspace
+        if: always() && steps.xcode.outputs.cleanup != ''
+        env:
+          CLEANUP: ${{ steps.xcode.outputs.cleanup }}
+          IKERNEL: ${{ steps.xcode.outputs.ikernel }}
+          GUEST_ROOT: ${{ steps.xcode.outputs.root }}
+        run: |
+          # Guest helpers may outlive launchd. Match only this job's ikernel executable.
+          for exe in /proc/[0-9]*/exe; do
+            if [[ "$exe" -ef "$IKERNEL" ]]; then
+              pid=${exe#/proc/}
+              kill -TERM "${pid%/exe}" 2>/dev/null || true
+            fi
+          done
+          target="$GUEST_ROOT/work/workspace"
+          if ! mountpoint -q "$target"; then exit 0; fi
+          original=$(findmnt -nro ID -M "$target")
+          if bash "$CLEANUP"; then
+            exit 0
+          else
+            status=$?
+          fi
+          # Only detach the same busy bind mount, after the action checked its ID.
+          [[ "$status" == 32 && "$(findmnt -nro ID -M "$target")" == "$original" ]] || exit "$status"
+          sudo umount --lazy -- "$target"
+          if mountpoint -q "$target"; then exit 1; fi
 
   sign:
     needs: build
@@ -126,10 +149,15 @@ jobs:
           name: experimental-ios-unsigned
           path: ${{ runner.temp }}
 
-      - name: Use a known IPA for signing only if compilation failed
+      - name: Verify the IPA produced by this run
+        if: needs.build.result == 'success'
+        working-directory: ${{ runner.temp }}
+        run: sha256sum -c unsigned.ipa.sha256
+
+      - name: Use a known IPA for signing only if the build job failed
         if: needs.build.result == 'failure'
         run: |
-          echo '::warning::Compilation failed. Checking signing only on the v1.0.15 release.'
+          echo '::warning::Build job failed. Checking signing only on the v1.0.15 release.'
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/unsigned.ipa" \
             https://github.com/snifferhub/SniffSubPlayer-Releases/releases/download/v1.0.15/SniffSubPlayer-iOS-unsigned.ipa
           echo "665a49054483cd79586b9f46105ccb2ebddec3e0b1fc38c750049fccc1fbff2f  $RUNNER_TEMP/unsigned.ipa" | sha256sum -c -
