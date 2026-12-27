@@ -1,0 +1,145 @@
+name: Experiment - iOS on Linux ARM64
+
+on:
+  push:
+    branches: [experiment/ios-linux-arm64]
+    paths:
+      - .github/workflows/ios-linux-arm64-experiment.yml
+      - iosApp/scripts/experiment_linux_sign.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: github.repository == 'snifferhub/SniffsubPlayer' && github.ref == 'refs/heads/experiment/ios-linux-arm64'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Stage macOS ARM64 JDK 21 and expose the nested SwiftPM lockfile
+        run: |
+          # The guest needs a Darwin JVM for the Xcode Gradle build phase.
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/jdk.tar.gz" \
+            'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13.1_2.tar.gz'
+          echo "48067f2b7c958ed104a9d8a5749be7d25220b0a356b4d2d1bcfaab3e16ad0b14  $RUNNER_TEMP/jdk.tar.gz" | sha256sum -c -
+          mkdir -p build/jdk
+          tar -xzf "$RUNNER_TEMP/jdk.tar.gz" --strip-components=1 -C build/jdk
+          test -x build/jdk/Contents/Home/bin/java
+          # The action scans only top-level projects. Gradle needs the whole repository mounted.
+          ln -s iosApp/SniffSubPlayer.xcodeproj SniffSubPlayer.xcodeproj
+
+      - name: Build the Kotlin framework and iOS device app in iDroid
+        id: xcode
+        uses: owngoal-dev/xcodebuild-linux-action-arm64@06cedbf79494d5093870bc0a1c5e0f9b0b9dceef
+        with:
+          prepare-swiftpm: "true"
+          toolchain-sha256: c04a30720cd197c880d288b67346fccc023b634e8106d0053c4f115c22db745d
+          toolchain-extras-sha256: d3fcf4389ee0edd6821f0884a521d584800cf27ec87fbd7c8c39c7f52e9a3576
+          timeout: "4500"
+          command: |
+            set -eu
+            cd /work/workspace
+            export JAVA_HOME="$PWD/build/jdk/Contents/Home"
+            export PATH="$JAVA_HOME/bin:$PATH"
+            export GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.workers.max=3 -Dorg.gradle.project.kotlin.compiler.execution.strategy=in-process"
+            xcodebuild -version
+            java -version
+            ./gradlew --version
+            trap './gradlew --stop || true' EXIT
+            xcodebuild build -project iosApp/SniffSubPlayer.xcodeproj -scheme SniffSubPlayer \
+              -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+              -derivedDataPath "$PWD/build/dd" -clonedSourcePackagesDirPath /work/SourcePackages \
+              -disableAutomaticPackageResolution -skipPackageUpdates -onlyUsePackageVersionsFromResolvedFile \
+              ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+              MARKETING_VERSION=0.0.1 CURRENT_PROJECT_VERSION=1 JAVA_HOME="$JAVA_HOME"
+            app="$PWD/build/dd/Build/Products/Release-iphoneos/SniffSubPlayer.app"
+            test -s "$app/compose-resources/composeResources/com.sniffsub.composeapp.resources/files/sniffer.js"
+            xcrun lipo "$app/SniffSubPlayer" -verify_arch arm64
+            xcrun vtool -show-build "$app/SniffSubPlayer" | grep -Eq 'platform[[:space:]]+IOS$'
+            test ! -e "$app/embedded.mobileprovision"
+
+      - name: Unmount the guest workspace
+        if: always() && steps.xcode.outputs.cleanup != ''
+        env:
+          CLEANUP: ${{ steps.xcode.outputs.cleanup }}
+        run: bash "$CLEANUP"
+
+      - name: Package the unsigned build
+        run: |
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R build/dd/Build/Products/Release-iphoneos/SniffSubPlayer.app "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP"
+          zip -qry unsigned.ipa Payload
+          unzip -tq unsigned.ipa
+          sha256sum unsigned.ipa
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: experimental-ios-unsigned
+          path: ${{ runner.temp }}/unsigned.ipa
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+  sign:
+    needs: build
+    if: >-
+      !cancelled() && github.repository == 'snifferhub/SniffsubPlayer' &&
+      github.ref == 'refs/heads/experiment/ios-linux-arm64' &&
+      (needs.build.result == 'success' || needs.build.result == 'failure')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install the action's Linux signing tool without an SDK
+        id: tools
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/setup@06cedbf79494d5093870bc0a1c5e0f9b0b9dceef
+        with:
+          skip-sdk: "true"
+          install-codesign-shim: "false"
+          rcodesign-version: "0.29.0"
+
+      - name: Check the ARM64 signer and prepare plist inspection
+        env:
+          SIGNER: ${{ steps.tools.outputs.rcodesign-path }}
+        run: |
+          echo "79e9d9a5e36df464f42d23da5ccb97f041b0ad3207e57c9dc0053198193441f5  $SIGNER" | sha256sum -c -
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-yaml
+
+      - uses: actions/download-artifact@v8
+        if: needs.build.result == 'success'
+        with:
+          name: experimental-ios-unsigned
+          path: ${{ runner.temp }}
+
+      - name: Use a known IPA for signing only if compilation failed
+        if: needs.build.result == 'failure'
+        run: |
+          echo '::warning::Compilation failed. Checking signing only on the v1.0.15 release.'
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/unsigned.ipa" \
+            https://github.com/snifferhub/SniffSubPlayer-Releases/releases/download/v1.0.15/SniffSubPlayer-iOS-unsigned.ipa
+          echo "665a49054483cd79586b9f46105ccb2ebddec3e0b1fc38c750049fccc1fbff2f  $RUNNER_TEMP/unsigned.ipa" | sha256sum -c -
+
+      - name: Sign and inspect the IPA in temporary storage
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          SIGNER: ${{ steps.tools.outputs.rcodesign-path }}
+          IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID }}
+          IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
+          IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: /usr/bin/python3 iosApp/scripts/experiment_linux_sign.py
