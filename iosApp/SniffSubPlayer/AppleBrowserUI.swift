@@ -403,6 +403,26 @@ private struct AddressProgressPath: Shape {
     }
 }
 
+private struct BrowserToolbarLayout {
+    static let buttonWidth: CGFloat = 44
+    let wide: Bool
+    let slots: Int
+
+    init(width: CGFloat) {
+        wide = width >= 640
+        // Reserve space for the address field, outer padding and gaps between capsules.
+        let spacing: CGFloat = wide ? 2 * 12 + 5 * 8 : 2 * 6 + 2 * 4
+        slots = Int((width - 180 - spacing) / Self.buttonWidth)
+    }
+
+    // Back, play, new tab and the menu occupy the first four slots.
+    var showsTabs: Bool { slots >= 5 }
+    var showsForward: Bool { slots >= 6 }
+    var showsBookmarkToggle: Bool { slots >= 7 }
+    // Bookmarks and settings replace the menu once one more slot is available.
+    var showsAll: Bool { slots >= 8 }
+}
+
 struct AppleBrowserScreen: View {
     @ObservedObject var model: AppleBrowserModel
     let onOpenSettings: () -> Void
@@ -493,23 +513,22 @@ struct AppleBrowserScreen: View {
     private var browserHeader: some View {
         VStack(spacing: 0) {
             GeometryReader { geometry in
-                let wide = geometry.size.width >= 640
+                let layout = BrowserToolbarLayout(width: geometry.size.width)
+                let wide = layout.wide
                 let editingCompact = !wide && addressFocused
                 HStack(spacing: wide ? 8 : 0) {
                     HStack(spacing: 0) {
-                        iconButton("Back", "chevron.backward") { model.host.goBack() }
+                        toolButton("Back", "chevron.backward") { model.host.goBack() }
                             .disabled(!model.state.canGoBack)
-                        if wide {
-                            iconButton("Forward", "chevron.forward") { model.host.goForward() }
-                                .disabled(!model.state.canGoForward)
-                        }
+                        if layout.showsForward { forwardButton }
                     }
+                    .buttonStyle(ToolbarPressStyle())
                     .modifier(ToolbarCapsule())
                     .padding(.trailing, wide ? 0 : 4)
                     .modifier(AddressToolbarSlot(hidden: editingCompact, edge: .leading))
 
                     if wide {
-                        playButton.modifier(ToolbarCapsule())
+                        playButton.buttonStyle(ToolbarPressStyle()).modifier(ToolbarCapsule())
                         Spacer(minLength: 0)
                     }
                     BrowserAddressField(
@@ -520,23 +539,20 @@ struct AppleBrowserScreen: View {
                     .frame(maxWidth: wide ? min(600, geometry.size.width * 0.44) : .infinity)
                     if wide { Spacer(minLength: 0) }
                     HStack(spacing: 0) {
-                        if wide {
-                            if let url = shareURL {
-                                ShareLink(item: url) { toolbarIcon("square.and.arrow.up") }
-                                    .accessibilityLabel("Share Page")
-                            } else {
-                                toolbarIcon("square.and.arrow.up")
-                                    .foregroundStyle(.tertiary)
-                                    .accessibilityHidden(true)
+                        Group {
+                            if !wide { playButton }
+                            toolButton("New Tab", "plus") { model.host.addTab() }
+                            if layout.showsTabs { tabOverviewButton }
+                            if layout.showsBookmarkToggle { bookmarkToggle }
+                            if layout.showsAll {
+                                bookmarksButton
+                                settingsButton
                             }
-                        } else {
-                            playButton
                         }
-                        iconButton("New Tab", "plus") { model.host.addTab() }
-                        if wide {
-                            iconButton("Tab Overview", "square.on.square") { sheet = .tabs }
+                        .buttonStyle(ToolbarPressStyle())
+                        if !layout.showsAll {
+                            toolsMenu(layout: layout)
                         }
-                        toolsMenu(wide: wide)
                     }
                     .modifier(ToolbarCapsule())
                     .padding(.leading, wide ? 0 : 4)
@@ -567,56 +583,60 @@ struct AppleBrowserScreen: View {
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: model.tabs.tabs.count)
     }
 
-    private func toolbarIcon(_ symbol: String) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 16, weight: .medium))
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-    }
-
-    private func iconButton(_ title: LocalizedStringKey, _ symbol: String, action: @escaping () -> Void) -> some View {
+    private func toolButton(_ title: LocalizedStringKey, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button {
             addressFocused = false
             action()
         } label: {
-            toolbarIcon(symbol)
+            Label(title, systemImage: symbol)
         }
-        .buttonStyle(ToolbarPressStyle())
-        .accessibilityLabel(title)
+    }
+
+    private var forwardButton: some View {
+        toolButton("Forward", "chevron.forward") { model.host.goForward() }
+            .disabled(!model.state.canGoForward)
     }
 
     private var playButton: some View {
-        iconButton("Find Videos on Page", "play.rectangle") { model.host.requestSniff() }
+        toolButton("Find Videos on Page", "play.rectangle") { model.host.requestSniff() }
             .disabled(model.currentURL.isEmpty || model.state.loading)
     }
 
-    private var shareURL: URL? {
-        model.currentURL.isEmpty ? nil : URL(string: model.currentURL)
+    private var tabOverviewButton: some View {
+        toolButton("Tab Overview", "square.on.square") { sheet = .tabs }
     }
 
-    private func toolsMenu(wide: Bool) -> some View {
+    private var bookmarkToggle: some View {
+        toolButton(
+            model.isBookmarked ? "Remove Bookmark" : "Add Bookmark",
+            model.isBookmarked ? "bookmark.slash" : "bookmark"
+        ) { model.host.toggleBookmark() }
+        .disabled(model.currentURL.isEmpty)
+    }
+
+    private var bookmarksButton: some View {
+        toolButton("Bookmarks", "book") { sheet = .bookmarks }
+    }
+
+    private var settingsButton: some View {
+        toolButton("Settings", "gearshape", action: onOpenSettings)
+    }
+
+    private func toolsMenu(layout: BrowserToolbarLayout) -> some View {
         Menu {
-            if !wide {
-                Button { model.host.goForward() } label: { Label("Forward", systemImage: "chevron.forward") }
-                    .disabled(!model.state.canGoForward)
-                Button { sheet = .tabs } label: { Label("Tab Overview", systemImage: "square.on.square") }
-                if let url = shareURL {
-                    ShareLink(item: url) { Label("Share Page", systemImage: "square.and.arrow.up") }
-                }
+            if !layout.showsForward {
+                forwardButton
+                if !layout.showsTabs { tabOverviewButton }
                 Divider()
             }
-            Button { model.host.toggleBookmark() } label: {
-                Label {
-                    model.isBookmarked ? Text("Remove Bookmark") : Text("Add Bookmark")
-                } icon: {
-                    Image(systemName: model.isBookmarked ? "bookmark.slash" : "bookmark")
-                }
-            }
-            .disabled(model.currentURL.isEmpty)
-            Button { sheet = .bookmarks } label: { Label("Bookmarks", systemImage: "book") }
-            Button { addressFocused = false; onOpenSettings() } label: { Label("Settings", systemImage: "gearshape") }
+            if !layout.showsBookmarkToggle { bookmarkToggle }
+            bookmarksButton
+            settingsButton
         } label: {
-            toolbarIcon("ellipsis")
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .medium))
+                .frame(width: BrowserToolbarLayout.buttonWidth, height: 44)
+                .contentShape(Rectangle())
         }
         .accessibilityLabel("More Tools")
     }
@@ -842,6 +862,10 @@ private struct AddressToolbarSlot: ViewModifier {
 private struct ToolbarPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .labelStyle(.iconOnly)
+            .font(.system(size: 16, weight: .medium))
+            .frame(width: BrowserToolbarLayout.buttonWidth, height: 44)
+            .contentShape(Rectangle())
             .scaleEffect(configuration.isPressed ? 0.88 : 1)
             .opacity(configuration.isPressed ? 0.55 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)

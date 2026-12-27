@@ -68,9 +68,11 @@ internal class IosWebViewController(
         filterRevision: Long,
         script: String?,
     ) {
+        // Let the system-colored container show through while the start page animates in.
+        val visible = selected && (state.currentPageUrl.isNotEmpty() || state.address.isNotEmpty())
         if (automaticRecoveryBlocked) {
             // The failed view must still hide when another tab becomes active.
-            view?.hidden = !selected
+            view?.hidden = !visible
             view?.userInteractionEnabled = false
             delegate?.active = false
             return
@@ -91,6 +93,7 @@ internal class IosWebViewController(
                 userContentController.addScriptMessageHandler(navigation, name = BRIDGE)
             }
             val created = WKWebView(frame = CGRectZero.readValue(), configuration = configuration).apply {
+                hidden = !visible
                 navigationDelegate = navigation
                 UIDelegate = navigation
                 allowsBackForwardNavigationGestures = true
@@ -122,8 +125,8 @@ internal class IosWebViewController(
         delegate?.active = active
         // Scene activity controls polling and sniffing, not the selected page's visibility.
         // An inactive iPad scene must keep its page rendered instead of exposing the background.
-        webView.hidden = !selected
-        webView.userInteractionEnabled = selected
+        webView.hidden = !visible
+        webView.userInteractionEnabled = visible
         val desiredUserAgent = state.userAgent.ifBlank { null }
         val userAgentChanged = appliedUserAgent != desiredUserAgent
         if (userAgentChanged) {
