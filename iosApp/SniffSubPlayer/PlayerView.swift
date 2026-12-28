@@ -149,11 +149,13 @@ struct PlayerView: View {
 
             if !pictureInPicture.isPresenting, !showControls, wantsPlayback, !isScrubbing,
                !showingSubtitleSettings, networkSpeed != nil {
-                NetworkSpeedText(speed: networkSpeed)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.leading, 22)
-                    .padding(.top, 18)
-                    .allowsHitTesting(false)
+                GeometryReader { geometry in
+                    NetworkSpeedText(speed: networkSpeed)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(.leading, windowControlInset(for: geometry) + 22)
+                        .padding(.top, 18)
+                }
+                .allowsHitTesting(false)
             }
 
             subtitleSettingsDrawer
@@ -240,6 +242,13 @@ struct PlayerView: View {
         PlayerAccentColor.color(from: playerAccentColorID)
     }
 
+    private func windowControlInset(for geometry: GeometryProxy) -> CGFloat {
+        if #available(iOS 26.0, *) {
+            return geometry.containerCornerInsets.topLeading.width
+        }
+        return 0
+    }
+
     private var effectivePlaybackRate: Float {
         isHoldingSpeed ? max(2, playbackRate) : playbackRate
     }
@@ -274,46 +283,50 @@ struct PlayerView: View {
             .allowsHitTesting(false)
 
             VStack(spacing: 0) {
-                HStack {
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 15, weight: .semibold))
-                            .frame(width: 38, height: 38)
-                            .modifier(PlayerGlassSurface(shape: Circle(), usesClearGlass: true))
-                    }
-                    .accessibilityLabel("Close Player")
-
-                    if wantsPlayback, !isScrubbing, networkSpeed != nil {
-                        NetworkSpeedText(speed: networkSpeed)
-                    }
-
-                    let playerStatus = pictureInPicture.errorMessage ?? (status.isEmpty ? subtitleStatus : status)
-                    if !playerStatus.isEmpty {
-                        Text(playerStatus)
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.76))
-                            .lineLimit(1)
-                            .padding(.leading, 8)
-                    }
-
-                    Spacer()
-
-                    if AVPictureInPictureController.isPictureInPictureSupported() {
-                        Button {
-                            setHoldingSpeed(false)
-                            pictureInPicture.start()
-                        } label: {
-                            Image(uiImage: AVPictureInPictureController.pictureInPictureButtonStartImage)
-                                .renderingMode(.template)
-                                .frame(width: 44, height: 38)
-                                .modifier(PlayerGlassSurface(shape: Capsule(), usesClearGlass: true))
+                GeometryReader { geometry in
+                    HStack {
+                        Button { dismiss() } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 15, weight: .semibold))
+                                .frame(width: 38, height: 38)
+                                .modifier(PlayerGlassSurface(shape: Circle(), usesClearGlass: true))
                         }
-                        .disabled(!pictureInPicture.isPossible || isScrubbing)
-                        .accessibilityLabel("Picture in Picture")
+                        .accessibilityLabel("Close Player")
+
+                        if wantsPlayback, !isScrubbing, networkSpeed != nil {
+                            NetworkSpeedText(speed: networkSpeed)
+                        }
+
+                        let playerStatus = pictureInPicture.errorMessage ?? (status.isEmpty ? subtitleStatus : status)
+                        if !playerStatus.isEmpty {
+                            Text(playerStatus)
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.76))
+                                .lineLimit(1)
+                                .padding(.leading, 8)
+                        }
+
+                        Spacer()
+
+                        if AVPictureInPictureController.isPictureInPictureSupported() {
+                            Button {
+                                setHoldingSpeed(false)
+                                pictureInPicture.start()
+                            } label: {
+                                Image(uiImage: AVPictureInPictureController.pictureInPictureButtonStartImage)
+                                    .renderingMode(.template)
+                                    .frame(width: 44, height: 38)
+                                    .modifier(PlayerGlassSurface(shape: Capsule(), usesClearGlass: true))
+                            }
+                            .disabled(!pictureInPicture.isPossible || isScrubbing)
+                            .accessibilityLabel("Picture in Picture")
+                        }
                     }
+                    .foregroundStyle(.white)
+                    .padding(.leading, windowControlInset(for: geometry) + 22)
+                    .padding(.trailing, 22)
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 22)
+                .frame(height: 38)
                 .padding(.top, 14)
 
                 Spacer()

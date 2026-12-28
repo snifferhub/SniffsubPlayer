@@ -513,7 +513,8 @@ struct AppleBrowserScreen: View {
     private var browserHeader: some View {
         VStack(spacing: 0) {
             GeometryReader { geometry in
-                let layout = BrowserToolbarLayout(width: geometry.size.width)
+                let leadingInset = windowControlInset(for: geometry)
+                let layout = BrowserToolbarLayout(width: max(0, geometry.size.width - leadingInset))
                 let wide = layout.wide
                 let editingCompact = !wide && addressFocused
                 HStack(spacing: wide ? 8 : 0) {
@@ -566,7 +567,8 @@ struct AppleBrowserScreen: View {
                             .modifier(AddressToolbarSlot(hidden: !editingCompact, edge: .trailing))
                     }
                 }
-                .padding(.horizontal, wide ? 12 : 6)
+                .padding(.leading, leadingInset + (wide ? 12 : 6))
+                .padding(.trailing, wide ? 12 : 6)
                 .frame(maxHeight: .infinity)
                 .animation(reduceMotion ? nil : .spring(response: editingCompact ? 0.34 : 0.28,
                                                         dampingFraction: 0.88), value: editingCompact)
@@ -581,6 +583,13 @@ struct AppleBrowserScreen: View {
         .buttonStyle(.plain)
         .background(.bar)
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: model.tabs.tabs.count)
+    }
+
+    private func windowControlInset(for geometry: GeometryProxy) -> CGFloat {
+        if #available(iOS 26.0, *) {
+            return geometry.containerCornerInsets.topLeading.width
+        }
+        return 0
     }
 
     private func toolButton(_ title: LocalizedStringKey, _ symbol: String, action: @escaping () -> Void) -> some View {
